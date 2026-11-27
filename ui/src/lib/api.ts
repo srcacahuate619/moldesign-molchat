@@ -128,8 +128,10 @@ export interface CatalogEntry {
 }
 
 export interface SavedPlanParams {
+  case_mode?: "existing" | "new";
   case_name?: string;
   pdb_id?: string;
+  receptor_name?: string;
   ligands?: string[];
   threshold_kcal?: number;
   stop?: "first" | "all";

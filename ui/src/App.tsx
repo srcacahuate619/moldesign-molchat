@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type CatalogEntry, type ProviderSummary } from "./lib/api";
 import { strings, type Locale, type StringKey } from "./lib/i18n";
 import { announceReady, listenForSession } from "./lib/hostSession";
@@ -49,6 +49,8 @@ export default function App() {
     }
   }, []);
 
+  const connectedTokenRef = useRef<string | null>(sessionStorage.getItem(SESSION_KEY));
+
   const connect = useCallback(async (candidate: string) => {
     try {
       setCatalog(await api.catalog(candidate)); // validates the session, nothing else
@@ -56,6 +58,7 @@ export default function App() {
       setStt(typeof info.stt === "string" ? info.stt : "none");
       void refreshProvider(candidate);
       sessionStorage.setItem(SESSION_KEY, candidate);
+      connectedTokenRef.current = candidate;
       setUnlockFailed(false);
       setToken(candidate);
     } catch {
@@ -72,6 +75,7 @@ export default function App() {
       }
     }
     sessionStorage.removeItem(SESSION_KEY);
+    connectedTokenRef.current = null;
     setToken(null);
     setProviderSummary(null);
     setTab("chat");
@@ -79,6 +83,7 @@ export default function App() {
 
   const sessionInvalid = useCallback(() => {
     sessionStorage.removeItem(SESSION_KEY);
+    connectedTokenRef.current = null;
     setToken(null);
   }, []);
 
@@ -89,6 +94,9 @@ export default function App() {
         localStorage.setItem(LOCALE_KEY, hostLocale);
         setLocale(hostLocale);
       }
+      // If MolDesign only pushed a theme/locale change for the same active session,
+      // apply it immediately without resetting or re-fetching the session.
+      if (candidate && candidate === connectedTokenRef.current) return;
       void connect(candidate);
     });
     announceReady();
@@ -210,12 +218,7 @@ export default function App() {
         <Settings
           token={token}
           t={t}
-          locale={locale}
           stt={stt}
-          onLocale={(next) => {
-            localStorage.setItem(LOCALE_KEY, next);
-            setLocale(next);
-          }}
           onRevoke={() => void disconnect()}
         />
       )}

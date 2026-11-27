@@ -82,11 +82,19 @@ export function MicIcon() {
     </Icon>
   );
 }
-export function ChevronIcon() {
+export function ChevronIcon({ open = false }: { open?: boolean }) {
   return (
-    <Icon size={14}>
-      <path d="m6 9 6 6 6-6" />
-    </Icon>
+    <span
+      style={{
+        display: "inline-flex",
+        transform: open ? "rotate(180deg)" : undefined,
+        transition: "transform 150ms ease",
+      }}
+    >
+      <Icon size={14}>
+        <path d="m6 9 6 6 6-6" />
+      </Icon>
+    </span>
   );
 }
 export function CopyIcon() {

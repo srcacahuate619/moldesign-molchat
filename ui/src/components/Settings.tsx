@@ -1,21 +1,17 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import type { Locale, StringKey } from "../lib/i18n";
+import type { StringKey } from "../lib/i18n";
 import { ShieldIcon } from "./Icons";
 
 export default function Settings({
   token,
   t,
-  locale,
   stt,
-  onLocale,
   onRevoke,
 }: {
   token: string;
   t: (key: StringKey) => string;
-  locale: Locale;
   stt: string;
-  onLocale: (locale: Locale) => void;
   onRevoke: () => void;
 }) {
   const [pubchem, setPubchem] = useState<{ authorized: boolean; offline: boolean } | null>(null);
@@ -58,36 +54,7 @@ export default function Settings({
     <section className="settings" aria-label={t("nav.settings")}>
       <h2 className="visually-hidden">{t("nav.settings")}</h2>
 
-      {/* Tarjeta 1: Interfaz */}
-      <div className="card">
-        <p className="card-kicker">{t("settings.interface")}</p>
-        <div className="settings-row">
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 12.5 }}>{t("settings.language")}</div>
-            <div className="muted" style={{ fontSize: 11.5 }}>{t("settings.themeSync")}</div>
-          </div>
-          <div className="segmented" role="group" aria-label={t("settings.language")}>
-            <button
-              type="button"
-              className={locale === "es" ? "active" : ""}
-              aria-pressed={locale === "es"}
-              onClick={() => onLocale("es")}
-            >
-              Español
-            </button>
-            <button
-              type="button"
-              className={locale === "en" ? "active" : ""}
-              aria-pressed={locale === "en"}
-              onClick={() => onLocale("en")}
-            >
-              English
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Tarjeta 2: Fronteras de red y datos */}
+      {/* Tarjeta 1: Fronteras de red y datos */}
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <div>
           <p className="card-kicker" style={{ marginBottom: 2 }}>{t("settings.networkTitle")}</p>

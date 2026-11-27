@@ -16,9 +16,7 @@ function renderSettings(stt: string) {
     <Settings
       token="test-token"
       t={(key) => strings("es")[key]}
-      locale="es"
       stt={stt}
-      onLocale={() => {}}
       onRevoke={() => {}}
     />,
   );
