@@ -118,6 +118,7 @@ class StubLabBackend:
                     "vina_version": "1.2.7",
                     "vina_random_seed": 42,
                     "target_calibracion": {"estado": "verificado", "intento": "CAL-D-01-R4-2-VMAT2-8T69"},
+                    "receptor_sha256": "8fc027ca" + "0" * 56,
                 },
             })
         if method == "GET" and path == f"/history/receipts/{TASK}":
@@ -183,7 +184,7 @@ class StubLabBackend:
                 "schema_version": "1",
                 "receptor": {
                     "pdb_id": "8T69",
-                    "calibracion": {"estado": "verificado", "rho": 0.39},
+                    "calibracion": {"estado": "verificado", "rho": 0.39, "ic_95": [0.22, 0.54]},
                     "site_ligand_removed": "TBZ",
                 },
                 "controls": [
@@ -695,3 +696,27 @@ async def test_cases_sse_bridge_round_trip(tmp_path, monkeypatch):
         assert any(e["type"] == "cases_list" for e in evs)
         res = next(e["result"] for e in evs if e["type"] == "result")
         assert "VMAT2" in res["text"]
+
+
+@pytest.mark.asyncio
+async def test_hyphenless_uuid_and_sha256_ic95_identifier_preservation(tmp_path, monkeypatch):
+    async with LabChatHarness(tmp_path, monkeypatch) as h:
+        unhyphenated = MOLECULE.replace("-", "")
+        res = await h.say(
+            "Revisa SAR y preflight de 8T69",
+            script=[
+                call("inspect_sar", {"molecule_id": unhyphenated}, "u1"),
+                call("get_run_receipt", {"task_id": TASK}, "u2"),
+                call("check_receptor_readiness", {"pdb_id": "8T69"}, "u3"),
+                call("suggest_next_actions", {"actions": [{"kind": "general", "text": "Ver interacciones"}]}, "u4"),
+            ],
+            final=(
+                "Tabla SAR lista con 1 comparable (delta -0.5 kcal/mol). "
+                "Vina 1.2.7 semilla 42; sha256 receptor_sha256 8fc027ca…0000, IC 95 %, fragmento 3f2b8c1e…8b10."
+            ),
+        )
+        assert h.tool_results[0]["status"] == "ok"
+        assert h.tool_results[3]["status"] == "ok"
+        assert "IMPORTANTE" in h.tool_results[3]["message"]
+        assert "[dato no verificado]" not in res["text"]
+        assert len(res["suggested_actions"]) == 1

@@ -102,7 +102,8 @@ def chembl_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
                 params={"q": query, "limit": 5},
             )
             if code != 200 or not isinstance(data, dict):
-                return {"status": "unavailable", "message": "No se pudo buscar en ChEMBL en este momento."}
+                detail = f" (HTTP {code})" if code else ""
+                return {"status": "unavailable", "message": f"El servicio externo ChEMBL (www.ebi.ac.uk) no respondió con datos en este momento{detail}."}
             molecules = data.get("molecules") if isinstance(data.get("molecules"), list) else []
             if not molecules:
                 return {"status": "not_found", "query": query, "message": f"ChEMBL no devolvió compuestos para «{query}»."}

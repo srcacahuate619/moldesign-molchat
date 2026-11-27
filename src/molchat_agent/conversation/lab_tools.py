@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 import re
 from typing import Any
+import uuid
 
 import httpx
 
@@ -24,9 +25,20 @@ from ..bridge import MolDesignBridge
 from .harness_tools import fetch_job
 from .tool_loop import Tool
 
-_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _TASK_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _PDB_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _normalize_uuid(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        return str(uuid.UUID(text))
+    except (ValueError, AttributeError, TypeError):
+        return None
 
 LAB_TOOLS_GUIDANCE = (
     "Dispones de herramientas de solo lectura sobre el laboratorio real de MolDesign: "
@@ -104,10 +116,11 @@ async def resolve_molecule_id(
     task_id: str | None = None,
 ) -> tuple[str | None, str | None, dict[str, Any] | None]:
     """Return ``(molecule_id, task_id, abstention)`` validating IDs and resolving task_id when needed."""
-    mid = (molecule_id or "").strip()
+    raw_mid = (molecule_id or "").strip()
     tid = (task_id or "").strip()
-    if mid:
-        if not _UUID_RE.fullmatch(mid):
+    if raw_mid:
+        mid = _normalize_uuid(raw_mid)
+        if mid is None:
             return None, None, {"status": "invalid", "message": "molecule_id debe ser un UUID válido."}
         if tid and not _TASK_RE.fullmatch(tid):
             return None, None, {"status": "invalid", "message": "task_id no válido."}
@@ -117,8 +130,8 @@ async def resolve_molecule_id(
         if abstention is not None:
             return None, None, abstention
         result = job.get("result") if isinstance(job, dict) else None
-        resolved = result.get("molecule_id") if isinstance(result, dict) else None
-        if not isinstance(resolved, str) or not _UUID_RE.fullmatch(resolved):
+        resolved = _normalize_uuid(result.get("molecule_id") if isinstance(result, dict) else None)
+        if resolved is None:
             return None, None, {
                 "status": "not_ready",
                 "task_id": tid,
@@ -290,9 +303,12 @@ def get_run_receipt_tool(bridge: MolDesignBridge) -> Tool:
             "affinity_kcal": result.get("affinity_kcal"),
             "vina_version": result.get("vina_version"),
             "vina_random_seed": result.get("vina_random_seed"),
+            "receptor_sha256": result.get("receptor_sha256"),
             "target_calibracion": result.get("target_calibracion"),
             "receipt_available": code == 200 and isinstance(receipt, dict) and bool(receipt.get("pdf_base64")),
         }
+        if isinstance(cal := out.get("target_calibracion"), dict) and cal.get("ic_95") is not None:
+            out["ci_confidence_pct"] = 95
         if out["receipt_available"] and isinstance(receipt, dict):
             out["receipt_filename"] = str(receipt.get("filename") or "")[:140]
             out["receipt_pdf_bytes_approx"] = int(len(str(receipt.get("pdf_base64") or "")) * 3 / 4)
@@ -476,6 +492,8 @@ def check_receptor_readiness_tool(bridge: MolDesignBridge) -> Tool:
             if isinstance(receptor_meta, dict):
                 if receptor_meta.get("calibracion") is not None:
                     result["preflight"]["calibracion"] = receptor_meta["calibracion"]
+                    if isinstance(receptor_meta["calibracion"], dict) and receptor_meta["calibracion"].get("ic_95") is not None:
+                        result["preflight"]["ci_confidence_pct"] = 95
                 if receptor_meta.get("site_ligand_removed") is not None:
                     result["preflight"]["site_ligand_removed"] = receptor_meta["site_ligand_removed"]
                 if receptor_meta.get("modo_de_preparacion") is not None:
