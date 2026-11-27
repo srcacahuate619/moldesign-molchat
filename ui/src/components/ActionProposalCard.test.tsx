@@ -123,6 +123,9 @@ describe("validProposals", () => {
   it("does not let extra fields through to the card and shows at most two", () => {
     const [clean] = validProposals([{ ...good, execute: true, url: "http://evil" }]);
     expect(Object.keys(clean).sort()).toEqual(["id", "kind", "lines", "title"]);
+    for (const kind of ["selectivity_panel", "batch_screening", "export_dossier"] as const) {
+      expect(validProposals([{ ...good, kind }])).toEqual([{ ...good, kind }]);
+    }
     expect(validProposals([good, { ...good, id: "p-2" }, { ...good, id: "p-3" }])).toHaveLength(2);
   });
 });

@@ -6,7 +6,7 @@ import { reportStatus } from "../lib/hostStatus";
 
 type Phase = "pending" | "running" | "done" | "cancelled";
 
-const KINDS = ["save_moldex", "molcy_video"];
+const KINDS = ["save_moldex", "molcy_video", "selectivity_panel", "batch_screening", "export_dossier"];
 
 /** Keep only well-formed proposals: the card renders what the sidecar says, so it checks the shape first. */
 export function validProposals(value: unknown): ActionProposal[] {
@@ -73,8 +73,26 @@ export default function ActionProposalCard({
     }
   };
 
-  const done = outcome !== null && (outcome.status === "started" || outcome.status === "saved");
+  const done = outcome !== null && ["started", "saved", "completed", "exported"].includes(outcome.status);
   const jobId = outcome?.status === "started" && typeof outcome.job_id === "string" ? outcome.job_id : null;
+  const downloadFile =
+    outcome?.status === "exported" && outcome.download_available && typeof outcome.filename === "string"
+      ? outcome.filename
+      : null;
+  const downloadArtifact = async () => {
+    if (!downloadFile) return;
+    try {
+      const blob = await api.actionFile(token, proposal.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = downloadFile;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setProblem(t("action.unreachable"));
+    }
+  };
   return (
     <div className="action-card" role="group" aria-label={t("action.group")} data-phase={phase}>
       <p className="action-title"><strong>{proposal.title}</strong></p>
@@ -95,6 +113,14 @@ export default function ActionProposalCard({
         <p role="status" className={done ? "action-result" : "action-result error"}>
           {outcome?.message ?? ""}
           {jobId && <> <button type="button" onClick={() => postToHost({ kind: "open_molcy", job_id: jobId })}>{t("action.openMolcy")}</button></>}
+          {downloadFile && (
+            <>
+              {" "}
+              <button type="button" className="btn-accent-soft btn-sm" onClick={() => void downloadArtifact()}>
+                {downloadFile}
+              </button>
+            </>
+          )}
         </p>
       )}
       {problem && <p role="alert" className="error">{problem}</p>}

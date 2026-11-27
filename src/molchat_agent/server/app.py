@@ -39,9 +39,17 @@ from ..conversation.evidence import context_literals, numbers_in, numeric_leaves
 from ..conversation.compare_poses import (COMPARE_GUIDANCE, compare_poses_tool, comparison_limits,
                                           evidence_values as comparison_evidence)
 from ..conversation.explain_evaluation import EXPLAIN_GUIDANCE, declared_limits, evidence_values, explain_evaluation_tool
+from ..conversation.lab_tools import (LAB_TOOLS_GUIDANCE, check_receptor_readiness_tool, check_runtime_resources_tool,
+                                      get_run_receipt_tool, inspect_interactions_tool, inspect_sar_tool,
+                                      list_cases_tool, list_evaluations_tool)
+from ..conversation.analog_tools import validate_analog_candidates_tool
+from ..conversation.external_science import chembl_tool, pdb_lookup_tool
 from ..conversation.property_methods import property_difference_notes
-from ..conversation.product_actions import (ACTIONS_GUIDANCE, Proposal, mask_unconfirmed_actions, molcy_video_status_tool,
-                                            molcy_video_tool, new_proposal, outcome_text, proposal_answer, run_proposal,
+from ..conversation.product_actions import (ACTIONS_GUIDANCE, Proposal, get_batch_status_tool, list_anti_targets_tool,
+                                            mask_unconfirmed_actions, molcy_video_status_tool,
+                                            molcy_video_tool, new_proposal, outcome_text, proposal_answer,
+                                            propose_batch_screening_tool, propose_dossier_export_tool,
+                                            propose_selectivity_panel_tool, run_proposal,
                                             save_to_moldex_tool, view as proposal_view)
 from ..lang import tr, using, valid as valid_lang
 from ..workflows.notebook import now_iso
@@ -424,6 +432,25 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         pending[1].set_result(payload)
         return JSONResponse({"accepted": True})
 
+    async def cases_list_result(request: Request) -> JSONResponse:
+        session = await need_chat(request)
+        pending = state.cases_requests.get(request.path_params["request_id"])
+        if pending is None or pending[0] != session.sub or pending[1].done():
+            return _error(404, "solicitud no encontrada")
+        payload = await read_json(request)
+        if not isinstance(payload, dict) or payload.get("status") not in {"ok", "unavailable"}:
+            return _error(400, "resultado no válido")
+        cases = payload.get("cases", [])
+        if not isinstance(cases, list) or len(cases) > 200:
+            return _error(400, "resultado no válido")
+        cleaned: list[dict[str, str]] = []
+        for item in cases:
+            if (isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
+                    and isinstance(item.get("name"), str) and item["name"].strip()):
+                cleaned.append({"id": item["id"][:120], "name": item["name"].strip()[:100]})
+        pending[1].set_result({"status": payload["status"], "cases": cleaned})
+        return JSONResponse({"accepted": True})
+
     async def editor_result(request: Request) -> JSONResponse:
         session = await need_chat(request)
         pending = state.editor_requests.get(request.path_params["request_id"])
@@ -494,6 +521,18 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             proposal.state, proposal.outcome = "cancelled", {"status": "cancelled", "message": "Cancelado; no se hizo nada."}
             record_outcome(proposal)
         return JSONResponse({"id": proposal.id, "state": proposal.state, "outcome": proposal.outcome})
+
+    async def action_file(request: Request) -> Response:
+        session = await need_chat(request)
+        proposal = find_proposal(request, session)
+        if proposal is None or proposal.artifact is None:
+            return _error(404, "archivo no encontrado o caducado")  # type: ignore[return-value]
+        filename, media_type, content = proposal.artifact
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", filename)[:120] or "dossier"
+        return Response(content, media_type=media_type, headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "Cache-Control": "no-store",
+        })
 
     # ── Iterations: one approval, then the plan runs by itself ──────────────────────────────────────
     workflow_tasks: dict[str, asyncio.Task[None]] = {}
@@ -634,29 +673,44 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         except PersistenciaFallida:
             return _error(503, "No se pudo consultar la trazabilidad de los trabajos")
 
-    async def pubchem_permission(request: Request) -> JSONResponse:
+    _NETWORK_DESTINATIONS = {
+        "pubchem": "pubchem.ncbi.nlm.nih.gov",
+        "chembl": "www.ebi.ac.uk",
+        "rcsb-datos": "data.rcsb.org",
+    }
+
+    async def _destination_permission(request: Request, service: str) -> JSONResponse:
         await need_chat(request)
+        host = _NETWORK_DESTINATIONS.get(service)
+        if host is None:
+            return _error(404, "servicio externo no declarado")
         if not state.hosted or state.bridge is None:
             return _error(503, "Se necesita MolDesign para gestionar este permiso")
         bridge = state.bridge.with_token(platform_token(request))
         try:
             if request.method == "POST":
-                await bridge.pubchem_consent(grant=True)
+                await bridge.destination_consent(service, host, grant=True)
             elif request.method == "DELETE":
-                await bridge.pubchem_consent(revoke=True)
-            data = await bridge.pubchem_consent()
+                await bridge.destination_consent(service, host, revoke=True)
+            data = await bridge.destination_consent(service, host)
         except BridgeError:
-            return _error(502, "No se pudo consultar el permiso de PubChem")
+            return _error(502, f"No se pudo consultar el permiso de {service}")
         destinos = data.get("destinos")
         if not isinstance(destinos, list) or not isinstance(data.get("modo_offline"), bool):
             return _error(502, "Respuesta de permisos no válida")
         entry = next((item for item in destinos if isinstance(item, dict)
-                      and item.get("servicio") == "pubchem"
-                      and item.get("host") == "pubchem.ncbi.nlm.nih.gov"), None)
+                      and item.get("servicio") == service
+                      and item.get("host") == host), None)
         if entry is None or not isinstance(entry.get("consentido"), bool):
-            return _error(502, "Destino PubChem no disponible")
+            return _error(502, f"Destino {service} no disponible")
         return JSONResponse({"authorized": entry["consentido"],
                              "offline": bool(data.get("modo_offline")) or state.registry.offline})
+
+    async def pubchem_permission(request: Request) -> JSONResponse:
+        return await _destination_permission(request, "pubchem")
+
+    async def network_permission(request: Request) -> JSONResponse:
+        return await _destination_permission(request, request.path_params["service"])
 
     async def select_pubchem_reference(request: Request) -> JSONResponse:
         session = await need_chat(request)
@@ -1016,17 +1070,20 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             Route("/v1/receptor-requests/{request_id}/result", receptor_result, methods=["POST"]),
             Route("/v1/evaluation-requests/{request_id}/result", evaluation_result, methods=["POST"]),
             Route("/v1/editor-requests/{request_id}/result", editor_result, methods=["POST"]),
+            Route("/v1/cases-requests/{request_id}/result", cases_list_result, methods=["POST"]),
             Route("/v1/preparation-requests/{request_id}/result", preparation_result, methods=["POST"]),
             Route("/v1/case-status-requests/{request_id}/result", case_status_result, methods=["POST"]),
             Route("/v1/molcy-requests/{request_id}/result", molcy_result, methods=["POST"]),
             Route("/v1/actions/{action_id}/confirm", action_confirm, methods=["POST"]),
             Route("/v1/actions/{action_id}/cancel", action_cancel, methods=["POST"]),
+            Route("/v1/actions/{action_id}/file", action_file, methods=["GET"]),
             Route("/v1/workflows/{workflow_id}", workflow_get, methods=["GET"]),
             Route("/v1/workflows/{workflow_id}/run", workflow_run, methods=["POST"]),
             Route("/v1/workflows/{workflow_id}/cancel", workflow_cancel, methods=["POST"]),
             Route("/v1/workflows/{workflow_id}/files/{name}", workflow_file, methods=["GET"]),
             Route("/v1/harness-jobs", list_harness_jobs, methods=["GET"]),
             Route("/v1/pubchem/permission", pubchem_permission, methods=["GET", "POST", "DELETE"]),
+            Route("/v1/network/permissions/{service}", network_permission, methods=["GET", "POST", "DELETE"]),
             Route("/v1/conversations/{conv_id}/pubchem-selection", select_pubchem_reference, methods=["POST"]),
             Route("/v1/conversations", list_conversations, methods=["GET"]),
             Route("/v1/conversations/{conv_id}", get_conversation, methods=["GET"]),
@@ -1190,7 +1247,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         elif phase == "arguments" and args:
             for step in reversed(trace):
                 if step["id"] == call_id:
-                    details = [f"{key}: {str(args[key])[:120]}" for key in ("case_name", "pdb_id", "cid", "name", "query", "page", "section", "availability", "task_id", "job_id", "scene")
+                    details = [f"{key}: {str(args[key])[:120]}" for key in ("case_name", "pdb_id", "target_pdb_id", "cid", "name", "query", "page", "section", "availability", "task_id", "molecule_id", "batch_id", "job_id", "scene", "format")
                                if isinstance(args.get(key), str) or (key == "cid" and type(args.get(key)) is int)]
                     if details:
                         step["detail"] = " · ".join(details)
@@ -1304,6 +1361,19 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         finally:
             state.case_requests.pop(request_id, None)
 
+    async def request_cases() -> dict[str, Any]:
+        request_id = uuid.uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        state.cases_requests[request_id] = (owner, future)
+        try:
+            await events.put({"type": "cases_list", "request_id": request_id})
+            try:
+                return await asyncio.wait_for(future, timeout=10)
+            except asyncio.TimeoutError:
+                return {"status": "unavailable"}
+        finally:
+            state.cases_requests.pop(request_id, None)
+
     def case_answer() -> str:
         unconfirmed = tr("No pude confirmar el resultado. Revisa la lista de casos antes de reintentar.",
                          "I could not confirm the result. Check the case list before trying again.")
@@ -1323,7 +1393,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         "La aceptación de una tarea no es un resultado ni indica que el cálculo haya terminado. No reintentes un resultado desconocido. "
         "Si el usuario pregunta por el estado o el resultado de una tarea aceptada, usa get_evaluation_status con su task_id; "
         "informa task_status tal cual y, solo si es SUCCESS, la afinidad de Vina como energía de la mejor pose, nunca como actividad ni Ki. "
-        + EXPLAIN_GUIDANCE + COMPARE_GUIDANCE + ACTIONS_GUIDANCE + ITERATION_GUIDANCE +
+        + EXPLAIN_GUIDANCE + COMPARE_GUIDANCE + ACTIONS_GUIDANCE + ITERATION_GUIDANCE + LAB_TOOLS_GUIDANCE +
         "Si el usuario no indicó un PDB ID exacto busca en el catálogo y asigna únicamente si el resultado es inequívoco; si hay varias opciones pregunta. "
         "Si el usuario pidió expresamente un receptor aleatorio o al azar, usa pick_random_receptor y asigna el receptor devuelto; "
         "conserva su sección y disponibilidad, sin sustituirlo por uno verificado salvo que el usuario haya pedido ese filtro. "
@@ -1539,11 +1609,33 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                 "cid": {"type": "integer", "minimum": 1, "maximum": 999999999999}},
             "required": ["kind", "text"], "additionalProperties": False}}},
         "required": ["actions"], "additionalProperties": False}
+    analog_tool = validate_analog_candidates_tool()
+    async def capture_analogs(args: dict[str, Any]) -> dict[str, Any]:
+        result = await analog_tool.execute(args)
+        if result.get("status") == "ok":
+            exact.update(numeric_leaves(result))
+            turn_exact.update(numeric_leaves(result))
+            summ = result.get("summary") or {}
+            evidence.append({
+                "tool": analog_tool.name,
+                "label": f"{summ.get('valid', 0)}/{summ.get('submitted', 0)} válidos",
+                "epistemic_class": "cálculo",
+                "source": str(result.get("source") or "RDKit"),
+                "values": {
+                    "válidos": str(summ.get("valid", 0)),
+                    "inválidos": str(summ.get("invalid", 0)),
+                    "sin alertas PAINS/Brenk": str(summ.get("clean_alerts", 0)),
+                },
+                "error": None,
+            })
+        return result
+
     tools: list[Tool] = [create_case_tool(request_case),
                          Tool(load_tool.name, load_tool.description, load_tool.parameters, capture_load),
                          Tool(assign_tool.name, assign_tool.description, assign_tool.parameters, capture_assign),
                          Tool(evaluation_tool.name, evaluation_tool.description, evaluation_tool.parameters, capture_evaluation),
                          Tool(properties.name, properties.description, properties.parameters, capture_properties),
+                         Tool(analog_tool.name, analog_tool.description, analog_tool.parameters, capture_analogs),
                          Tool("show_property_comparison", "Muestra una tabla comparativa PubChem y MolDesign solo si el usuario solicitó comparar; requiere resultados de ambas fuentes para la misma referencia.", comparison_schema, request_comparison),
                          Tool("verify_editor_structure", "Compara el dibujo actual de Ketcher con el SMILES de una referencia PubChem inequívoca ya consultada en esta conversación. No descarga imágenes ni modifica el editor. Requiere nombre del caso y CID; solo informa coincidencia si se confirmó la revisión del dibujo.", editor_schema, verify_editor),
                          Tool("suggest_next_actions", "Propone entre cero y tres botones contextuales; no ejecuta acciones. Cada texto visible será enviado literalmente como petición del usuario si lo pulsa. Usa kind general para preguntas o acciones disponibles; usa compare_with_moldesign o verify_drawing con el CID inequívoco para esas dos operaciones. No repitas acciones completadas.", suggestions_schema, suggest_actions)]
@@ -1650,7 +1742,131 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             return {"id": proposal.id}
 
         tools.extend([save_to_moldex_tool(action_bridge, propose), molcy_video_tool(action_bridge, propose),
-                      molcy_video_status_tool(action_bridge)])
+                      molcy_video_status_tool(action_bridge),
+                      propose_selectivity_panel_tool(action_bridge, propose),
+                      propose_batch_screening_tool(action_bridge, propose),
+                      propose_dossier_export_tool(action_bridge, propose)])
+
+        def wrap_numeric_tool(inner: Tool, *, ep_class: str = "dato persistido",
+                              label_fn: Any = None, values_fn: Any = None) -> Tool:
+            async def wrapped(args: dict[str, Any]) -> dict[str, Any]:
+                result = await inner.execute(args)
+                if result.get("status") == "ok":
+                    nums = numeric_leaves(result)
+                    exact.update(nums)
+                    turn_exact.update(nums)
+                    verified.update(nums)
+                    evidence.append({
+                        "tool": inner.name,
+                        "label": str(label_fn(args, result) if label_fn else inner.name)[:80],
+                        "epistemic_class": ep_class,
+                        "source": str(result.get("source") or "MolDesign"),
+                        "values": values_fn(result) if values_fn else {},
+                        "error": None,
+                    })
+                return result
+            return Tool(inner.name, inner.description, inner.parameters, wrapped)
+
+        cases_tool = list_cases_tool(request_cases)
+        tools.append(wrap_numeric_tool(
+            cases_tool,
+            label_fn=lambda _a, r: f"{r.get('total', 0)} casos",
+            values_fn=lambda r: {"casos": str(r.get("total", 0))},
+        ))
+        evals_tool = list_evaluations_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            evals_tool,
+            label_fn=lambda _a, r: f"{len(r.get('evaluations') or [])} de {r.get('total', 0)}",
+            values_fn=lambda r: {"total": str(r.get("total", 0))},
+        ))
+        receipt_tool = get_run_receipt_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            receipt_tool,
+            label_fn=lambda a, _r: str(a.get("task_id") or ""),
+            values_fn=lambda r: {
+                k: str(r[k])
+                for k in ("task_status", "affinity_kcal", "vina_version", "receipt_available")
+                if r.get(k) is not None
+            },
+        ))
+        interactions_tool = inspect_interactions_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            interactions_tool,
+            ep_class="cálculo",
+            label_fn=lambda _a, r: f"{r.get('molecule_id', '')[:8]} · pose {r.get('pose_rank', 1)}",
+            values_fn=lambda r: {
+                "total interacciones": str(r.get("total_interactions", 0)),
+                **{str(k): str(v) for k, v in (r.get("summary") or {}).items()},
+            },
+        ))
+        readiness_tool = check_receptor_readiness_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            readiness_tool,
+            label_fn=lambda a, _r: str(a.get("pdb_id") or ""),
+            values_fn=lambda r: {
+                "sección": str((r.get("catalog") or {}).get("seccion_catalogo") or "no declarada"),
+                "preflight": str((r.get("preflight") or {}).get("overall_status") or "no_evaluado"),
+            },
+        ))
+        sar_tool = inspect_sar_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            sar_tool,
+            label_fn=lambda a, _r: str(a.get("molecule_id") or a.get("task_id") or "cohortes"),
+            values_fn=lambda r: {
+                k: str(r[k])
+                for k in ("total_analogs", "comparable_analogs", "abstained_analogs", "total_cohorts")
+                if r.get(k) is not None
+            },
+        ))
+        anti_tool = list_anti_targets_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            anti_tool,
+            label_fn=lambda _a, r: f"{r.get('selectable_count', 0)} seleccionables",
+            values_fn=lambda r: {"seleccionables": str(r.get("selectable_count", 0))},
+        ))
+        batch_status_tool = get_batch_status_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            batch_status_tool,
+            label_fn=lambda a, _r: str(a.get("batch_id") or "")[:12],
+            values_fn=lambda r: {
+                k: str(r[k])
+                for k in ("batch_status", "completed", "total", "failed")
+                if r.get(k) is not None
+            },
+        ))
+        runtime_tool = check_runtime_resources_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            runtime_tool,
+            label_fn=lambda _a, _r: "recursos locales",
+            values_fn=lambda r: {
+                "GPU": str(((r.get("hardware") or {}).get("gpu") or {}).get("name") or "no disponible")
+                if isinstance(r.get("hardware"), dict) else "no disponible",
+                "RAM libre (GB)": str(((r.get("hardware") or {}).get("ram") or {}).get("available_gb") or "—")
+                if isinstance(r.get("hardware"), dict) else "—",
+            },
+        ))
+        if not registro.offline:
+            chembl = chembl_tool(action_bridge, client)
+            tools.append(wrap_numeric_tool(
+                chembl,
+                ep_class="recuperación externa",
+                label_fn=lambda _a, r: str(r.get("chembl_id") or r.get("pref_name") or "ChEMBL"),
+                values_fn=lambda r: {
+                    "ChEMBL": str(r.get("chembl_id") or ""),
+                    "actividades": str(r.get("activities_count", 0)),
+                },
+            ))
+            rcsb = pdb_lookup_tool(action_bridge, client)
+            tools.append(wrap_numeric_tool(
+                rcsb,
+                ep_class="recuperación externa",
+                label_fn=lambda a, _r: str(a.get("pdb_id") or "").upper(),
+                values_fn=lambda r: {
+                    k: str(r[k])
+                    for k in ("pdb_id", "resolution_A")
+                    if r.get(k) is not None
+                },
+            ))
 
         def propose_workflow(spec: Any) -> dict[str, Any] | None:
             if new_workflows:
@@ -1674,7 +1890,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         tools = [tool for tool in tools if tool.name not in direct_writes]
     if not registro.content_granted(provider.id):
         tools = []
-    task = asyncio.create_task(run_tool_loop(provider, messages, tools, max_steps=10, observe=observe_tool))
+    task = asyncio.create_task(run_tool_loop(provider, messages, tools, max_steps=12, observe=observe_tool))
     next_event = asyncio.create_task(events.get())
     try:
         while True:
@@ -1824,8 +2040,13 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             }.get(status, "No pude comprobar el dibujo; revisa el editor y vuelve a intentarlo.")
             answer += f'\n\nComprobación del editor · caso «{editor_check_result["case_name"]}» · PubChem {editor_check_result["cid"]}: {explanation}'
         if trace:
+            _expected_abstention_tools = {
+                "pubchem_lookup", "search_receptors", "pick_random_receptor",
+                "inspect_interactions", "check_receptor_readiness", "inspect_sar",
+                "chembl_lookup", "pdb_lookup",
+            }
             incomplete = result.exhausted or any(step["status"] not in {"ok", "created", "applied", "started", "already_selected", "exists", "match", "match_stereo_unspecified", "different_stereochemistry", "different_structure", "awaiting_confirmation", "awaiting_approval", "already_saved"}
-                and not (step["tool"] in {"pubchem_lookup", "search_receptors", "pick_random_receptor"} and step["status"] == "not_found")
+                and not (step["tool"] in _expected_abstention_tools and step["status"] in {"not_found", "permission_denied"})
                 for step in trace)
             save_trace("partial" if incomplete else "completed")
             trace_finished = True

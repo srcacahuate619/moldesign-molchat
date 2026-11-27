@@ -79,6 +79,21 @@ const TOOL_LABELS: Record<string, StringKey> = {
   evaluate_case: "history.tool.evaluate_case",
   compute_properties: "history.tool.compute_properties",
   evaluation_status: "history.tool.evaluation_status",
+  list_cases: "history.tool.list_cases",
+  list_evaluations: "history.tool.list_evaluations",
+  get_run_receipt: "history.tool.get_run_receipt",
+  inspect_interactions: "history.tool.inspect_interactions",
+  check_receptor_readiness: "history.tool.check_receptor_readiness",
+  inspect_sar: "history.tool.inspect_sar",
+  validate_analog_candidates: "history.tool.validate_analog_candidates",
+  list_anti_targets: "history.tool.list_anti_targets",
+  propose_selectivity_panel: "history.tool.propose_selectivity_panel",
+  propose_batch_screening: "history.tool.propose_batch_screening",
+  get_batch_status: "history.tool.get_batch_status",
+  propose_dossier_export: "history.tool.propose_dossier_export",
+  chembl_lookup: "history.tool.chembl_lookup",
+  pdb_lookup: "history.tool.pdb_lookup",
+  check_runtime_resources: "history.tool.check_runtime_resources",
 };
 
 type StepChunk =

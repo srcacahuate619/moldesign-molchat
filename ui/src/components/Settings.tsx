@@ -15,6 +15,8 @@ export default function Settings({
   onRevoke: () => void;
 }) {
   const [pubchem, setPubchem] = useState<{ authorized: boolean; offline: boolean } | null>(null);
+  const [chembl, setChembl] = useState<{ authorized: boolean; offline: boolean } | null>(null);
+  const [rcsb, setRcsb] = useState<{ authorized: boolean; offline: boolean } | null>(null);
   const [permissionError, setPermissionError] = useState(false);
 
   useEffect(() => {
@@ -27,6 +29,10 @@ export default function Settings({
       .catch(() => {
         if (active) setPermissionError(true);
       });
+    if (typeof api.networkPermission === "function") {
+      void api.networkPermission(token, "chembl").then((v) => active && setChembl(v)).catch(() => {});
+      void api.networkPermission(token, "rcsb-datos").then((v) => active && setRcsb(v)).catch(() => {});
+    }
     return () => {
       active = false;
     };
@@ -119,6 +125,62 @@ export default function Settings({
             </p>
           )}
         </div>
+
+        {/* ChEMBL */}
+        {chembl && (
+          <div className={`boundary-box ${chembl.authorized ? "warn" : ""}`}>
+            <div className="settings-row">
+              <div>
+                <strong style={{ fontSize: 12.5 }}>ChEMBL</strong>
+                <div className="mono dim" style={{ fontSize: 10.5 }}>www.ebi.ac.uk</div>
+              </div>
+              <span className={`pill ${chembl.offline ? "pill-warn" : chembl.authorized ? "pill-warn" : ""}`}>
+                {t(chembl.offline ? "settings.statusOffline" : chembl.authorized ? "settings.statusAllowed" : "settings.statusBlocked")}
+              </span>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: 11.5 }}>{t("settings.chemblNote")}</p>
+            <button
+              type="button"
+              className={chembl.authorized ? "btn-ghost" : "btn-primary"}
+              onClick={() => {
+                void api
+                  .setNetworkPermission(token, "chembl", !chembl.authorized)
+                  .then((value) => setChembl(value))
+                  .catch(() => setPermissionError(true));
+              }}
+            >
+              {t(chembl.authorized ? "settings.chemblRevoke" : "settings.chemblAllow")}
+            </button>
+          </div>
+        )}
+
+        {/* RCSB PDB */}
+        {rcsb && (
+          <div className={`boundary-box ${rcsb.authorized ? "warn" : ""}`}>
+            <div className="settings-row">
+              <div>
+                <strong style={{ fontSize: 12.5 }}>RCSB PDB</strong>
+                <div className="mono dim" style={{ fontSize: 10.5 }}>data.rcsb.org</div>
+              </div>
+              <span className={`pill ${rcsb.offline ? "pill-warn" : rcsb.authorized ? "pill-warn" : ""}`}>
+                {t(rcsb.offline ? "settings.statusOffline" : rcsb.authorized ? "settings.statusAllowed" : "settings.statusBlocked")}
+              </span>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: 11.5 }}>{t("settings.rcsbNote")}</p>
+            <button
+              type="button"
+              className={rcsb.authorized ? "btn-ghost" : "btn-primary"}
+              onClick={() => {
+                void api
+                  .setNetworkPermission(token, "rcsb-datos", !rcsb.authorized)
+                  .then((value) => setRcsb(value))
+                  .catch(() => setPermissionError(true));
+              }}
+            >
+              {t(rcsb.authorized ? "settings.rcsbRevoke" : "settings.rcsbAllow")}
+            </button>
+          </div>
+        )}
 
         {/* Transcripción de voz */}
         <div className={`boundary-box ${stt === "cloud" ? "danger" : ""}`}>

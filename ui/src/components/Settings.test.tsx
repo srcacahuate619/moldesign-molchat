@@ -9,6 +9,8 @@ afterEach(cleanup);
 vi.mock("../lib/api", () => ({ api: {
   pubchemPermission: vi.fn().mockResolvedValue({ authorized: false, offline: false }),
   setPubchemPermission: vi.fn().mockResolvedValue({ authorized: true, offline: false }),
+  networkPermission: vi.fn().mockResolvedValue({ authorized: false, offline: false }),
+  setNetworkPermission: vi.fn().mockResolvedValue({ authorized: true, offline: false }),
 } }));
 
 function renderSettings(stt: string) {
@@ -31,6 +33,19 @@ describe("Settings STT declaration", () => {
     fireEvent.click(button);
     await waitFor(() => expect(api.setPubchemPermission).toHaveBeenCalledWith("test-token", true));
     expect(await screen.findByRole("button", { name: "Retirar autorización de PubChem" })).toBeInTheDocument();
+  });
+
+  it("requires an explicit click to authorize ChEMBL and RCSB PDB", async () => {
+    const { api } = await import("../lib/api");
+    renderSettings("none");
+    const chemblBtn = await screen.findByRole("button", { name: "Autorizar búsquedas en ChEMBL" });
+    const rcsbBtn = await screen.findByRole("button", { name: "Autorizar consultas a RCSB PDB" });
+    fireEvent.click(chemblBtn);
+    await waitFor(() => expect(api.setNetworkPermission).toHaveBeenCalledWith("test-token", "chembl", true));
+    expect(await screen.findByRole("button", { name: "Retirar autorización de ChEMBL" })).toBeInTheDocument();
+    fireEvent.click(rcsbBtn);
+    await waitFor(() => expect(api.setNetworkPermission).toHaveBeenCalledWith("test-token", "rcsb-datos", true));
+    expect(await screen.findByRole("button", { name: "Retirar autorización de RCSB PDB" })).toBeInTheDocument();
   });
   it("warns loudly when transcription is cloud", () => {
     renderSettings("cloud");

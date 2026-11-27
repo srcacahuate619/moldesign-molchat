@@ -23,6 +23,7 @@ import { loadSmilesInHost } from "../lib/smilesHost";
 import { assignReceptorInHost } from "../lib/receptorHost";
 import { evaluateCaseInHost } from "../lib/evaluationHost";
 import { readEditorInHost } from "../lib/editorHost";
+import { listCasesInHost } from "../lib/planHost";
 import { BotIcon, PlusIcon, SendIcon } from "./Icons";
 
 interface Message {
@@ -243,6 +244,19 @@ export default function Chat({
             if (typeof id === "string" && typeof name === "string") {
               void createCaseInHost(id, name)
                 .then((result) => api.reportCaseResult(token, id, result))
+                .catch(() => setError(t("error.generic")));
+            }
+          } else if (kind === "cases_list") {
+            const id = event["request_id"];
+            if (typeof id === "string") {
+              void listCasesInHost(id)
+                .then((items) =>
+                  api.reportCasesResult(
+                    token,
+                    id,
+                    items ? { status: "ok", cases: items } : { status: "unavailable", cases: [] },
+                  ),
+                )
                 .catch(() => setError(t("error.generic")));
             }
           } else if (kind === "case_smiles") {

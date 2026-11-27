@@ -45,6 +45,7 @@ class ServerState:
     receptor_requests: dict[str, tuple[str, asyncio.Future[dict[str, str]]]] = field(default_factory=dict)
     evaluation_requests: dict[str, tuple[str, asyncio.Future[dict[str, str]]]] = field(default_factory=dict)
     editor_requests: dict[str, tuple[str, asyncio.Future[dict[str, str]]]] = field(default_factory=dict)
+    cases_requests: dict[str, tuple[str, asyncio.Future[dict[str, Any]]]] = field(default_factory=dict)
     preparation_requests: dict[str, tuple[str, asyncio.Future[dict[str, Any]]]] = field(default_factory=dict)
     #: Read-only questions to the window: can this case take another molecule? (``case_status``).
     case_status_requests: dict[str, tuple[str, asyncio.Future[dict[str, Any]]]] = field(default_factory=dict)

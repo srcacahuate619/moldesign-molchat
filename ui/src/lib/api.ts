@@ -66,7 +66,7 @@ export type TimelineStep = "case" | "receptor" | "molecules" | "moldex" | "video
 /** An action the model proposed and the person has not confirmed. Never carries a path or a session. */
 export interface ActionProposal {
   id: string;
-  kind: "save_moldex" | "molcy_video";
+  kind: "save_moldex" | "molcy_video" | "selectivity_panel" | "batch_screening" | "export_dossier";
   title: string;
   lines: string[];
   saves_first?: boolean;
@@ -76,6 +76,9 @@ export interface ActionOutcome {
   status: string;
   message?: string;
   job_id?: string;
+  batch_id?: string;
+  filename?: string;
+  download_available?: boolean;
 }
 
 export interface ActionResolution {
@@ -219,10 +222,16 @@ export const api = {
     request(t, `/v1/saved-plans/${encodeURIComponent(id)}`, { method: "DELETE" }),
   pubchemPermission: (t: string) => request(t, "/v1/pubchem/permission") as Promise<{ authorized: boolean; offline: boolean }>,
   setPubchemPermission: (t: string, grant: boolean) => request(t, "/v1/pubchem/permission", { method: grant ? "POST" : "DELETE" }) as Promise<{ authorized: boolean; offline: boolean }>,
+  networkPermission: (t: string, service: "pubchem" | "chembl" | "rcsb-datos") =>
+    request(t, `/v1/network/permissions/${encodeURIComponent(service)}`) as Promise<{ authorized: boolean; offline: boolean }>,
+  setNetworkPermission: (t: string, service: "pubchem" | "chembl" | "rcsb-datos", grant: boolean) =>
+    request(t, `/v1/network/permissions/${encodeURIComponent(service)}`, { method: grant ? "POST" : "DELETE" }) as Promise<{ authorized: boolean; offline: boolean }>,
   selectPubchem: (t: string, conversation: string, cid: number) =>
     postJson(t, `/v1/conversations/${encodeURIComponent(conversation)}/pubchem-selection`, { cid }) as Promise<{ text: string }>,
   reportCaseResult: (t: string, id: string, status: "created" | "exists" | "failed" | "unknown") =>
     postJson(t, `/v1/case-requests/${encodeURIComponent(id)}/result`, { status }),
+  reportCasesResult: (t: string, id: string, result: { status: "ok" | "unavailable"; cases?: { id: string; name: string }[] }) =>
+    postJson(t, `/v1/cases-requests/${encodeURIComponent(id)}/result`, result),
   reportSmilesResult: (t: string, id: string, status: "applied" | "not_found" | "ambiguous" | "busy" | "failed" | "unknown") =>
     postJson(t, `/v1/smiles-requests/${encodeURIComponent(id)}/result`, { status }),
   reportReceptorResult: (t: string, id: string, status: import("./receptorHost").ReceptorStatus) =>
@@ -241,6 +250,13 @@ export const api = {
     postJson(t, `/v1/actions/${encodeURIComponent(id)}/confirm`, {}) as Promise<ActionResolution>,
   cancelAction: (t: string, id: string) =>
     postJson(t, `/v1/actions/${encodeURIComponent(id)}/cancel`, {}) as Promise<ActionResolution>,
+  actionFile: async (t: string, id: string): Promise<Blob> => {
+    const response = await fetch(`/v1/actions/${encodeURIComponent(id)}/file`, {
+      headers: { Authorization: `Bearer ${t}` },
+    });
+    if (!response.ok) throw new ApiError(response.status, `HTTP ${response.status}`);
+    return response.blob();
+  },
   createConversation: (t: string) =>
     postJson(t, "/v1/conversations", {}) as Promise<{ id: string }>,
   listConversations: (t: string) =>

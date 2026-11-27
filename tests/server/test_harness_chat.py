@@ -38,7 +38,18 @@ async def test_chat_uses_direct_pubchem_and_resumes_selection(tmp_path, monkeypa
     async def model(messages, tools):
         seen.append(list(messages))
         if len(seen) == 1:
-            assert {t["function"]["name"] for t in tools} == {"pubchem_lookup", "create_case", "compute_properties", "load_case_smiles", "search_receptors", "pick_random_receptor", "assign_case_receptor", "evaluate_case", "get_evaluation_status", "explain_evaluation", "compare_poses", "save_to_moldex", "request_molcy_video", "get_molcy_video_status", "propose_iteration", "verify_editor_structure", "show_property_comparison", "suggest_next_actions"}
+            assert {t["function"]["name"] for t in tools} == {
+                "pubchem_lookup", "create_case", "compute_properties", "load_case_smiles",
+                "search_receptors", "pick_random_receptor", "assign_case_receptor", "evaluate_case",
+                "get_evaluation_status", "explain_evaluation", "compare_poses",
+                "save_to_moldex", "request_molcy_video", "get_molcy_video_status",
+                "propose_iteration", "verify_editor_structure", "show_property_comparison", "suggest_next_actions",
+                "list_cases", "list_evaluations", "get_run_receipt", "inspect_interactions",
+                "check_receptor_readiness", "inspect_sar", "validate_analog_candidates",
+                "list_anti_targets", "propose_selectivity_panel", "propose_batch_screening",
+                "get_batch_status", "propose_dossier_export", "check_runtime_resources",
+                "chembl_lookup", "pdb_lookup",
+            }
             return {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function",
                     "function": {"name": "pubchem_lookup", "arguments": '{"name":"ibuprofeno"}'}}]}
         if len(seen) == 2:
