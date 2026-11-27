@@ -1220,16 +1220,20 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             tool_id_literals.update(("sha256", "SHA256", "SHA-256"))
             tool_id_literals.update(re.findall(r"[A-Za-z0-9_]*sha256[A-Za-z0-9_]*", raw, re.I))
         for tok in re.findall(
-            r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{16,64}\b",
+            r"(?:sha256:)?\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|(?:sha256:)?\b[0-9a-f]{16,64}\b",
             raw,
             re.I,
         ):
-            head8 = tok[:8]
-            tool_id_literals.update((tok, head8))
+            pure = tok[7:] if tok.lower().startswith("sha256:") else tok
+            tool_id_literals.update((tok, pure))
+            for hlen in (6, 8, 10, 12):
+                if len(pure) >= hlen:
+                    tool_id_literals.add(pure[:hlen])
+            head8 = pure[:8]
             for k in (3, 4, 6):
-                tail = tok[-k:]
-                tool_id_literals.update((tail, f"{head8}…{tail}", f"{head8}...{tail}"))
-            for part in tok.split("-"):
+                tail = pure[-k:]
+                tool_id_literals.update((tail, f"{head8}…{tail}", f"{head8}...{tail}", f"{head8}…", f"{head8}..."))
+            for part in pure.split("-"):
                 if part:
                     tool_id_literals.add(part)
     explanation_facts: dict[str, Any] | None = None
@@ -1426,9 +1430,10 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         "no ejecutes cálculos de MolDesign ni compares fuentes por iniciativa propia. "
         "Usa compute_properties cuando solicite un cálculo de MolDesign o una comparación explícita. "
         "Solo cuando el usuario pida comparar fuentes, llama a show_property_comparison después de obtener ambas. "
-        "La interfaz ya muestra los datos estructurados de PubChem y las acciones confirmadas: responde brevemente, "
-        "sin repetir listas, SMILES, fuentes o valores que ya muestra la ficha; conserva advertencias relevantes "
-        "y explica con claridad lo que no se pudo completar. Si una acción siguiente sería pertinente, usa "
+        "La interfaz solo resume datos estructurados de PubChem y acciones confirmadas, NO las tablas ni detalles de "
+        "inspect_sar, inspect_interactions, validate_analog_candidates, check_receptor_readiness, check_runtime_resources "
+        "ni list_evaluations: redacta SIEMPRE esos resultados explícitamente en tu mensaje (nunca digas «el análisis está arriba»). "
+        "Para PubChem y acciones confirmadas, responde sin repetir SMILES ni fuentes que ya muestra la tarjeta. Si una acción siguiente sería pertinente, usa "
         "suggest_next_actions para proponer entre cero y tres botones, sin ejecutar sus acciones. Escribe en cada "
         "botón una petición breve y autónoma que el usuario pueda enviar tal cual, adaptada a su contexto; "
         "sugiere solo capacidades disponibles o preguntas conceptuales útiles, nunca acciones ya completadas. "
@@ -1631,9 +1636,9 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             "status": "ok",
             "message": (
                 "Sugerencias guardadas para mostrarse como botones debajo de tu respuesta. "
-                "IMPORTANTE: responde ahora directamente al usuario con el análisis científico completo —incluyendo "
-                "cualquier abstención, error o permiso denegado y todos los datos obtenidos por las herramientas anteriores— "
-                "(no respondas solo mencionando los botones)."
+                "IMPORTANTE: la interfaz NO muestra las tablas de SAR, RDKit, preflight, PLIF o recursos; "
+                "escribe ahora en tu respuesta el análisis científico completo con todas las cifras, avisos, "
+                "errores o permisos denegados obtenidos (nunca digas «está arriba» ni menciones solo los botones)."
             ),
         }
 
@@ -1975,7 +1980,12 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                         verified.add(float(item["properties"][key]))
                 except (TypeError, ValueError):
                     pass
-        quoted = numbers_in(text)
+        raw_quoted = numbers_in(text)
+        quoted = list(
+            set(raw_quoted)
+            | {q.replace("-", "−") for q in raw_quoted}
+            | {q.replace("−", "-") for q in raw_quoted}
+        )
         if displayed_refs:
             quoted.append(str(len(displayed_refs)))
         context = "\n".join(m["content"] for m in messages if m.get("role") in ("user", "assistant"))

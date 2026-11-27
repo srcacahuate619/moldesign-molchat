@@ -78,7 +78,7 @@ def chembl_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
                 "status": "permission_denied",
                 "service": CHEMBL_SERVICE,
                 "host": CHEMBL_HOST,
-                "message": "ChEMBL está desautorizado o en modo sin red. El usuario puede autorizarlo en Ajustes → Fronteras de red.",
+                "message": "ChEMBL está desautorizado o en modo sin red; no se pudieron consultar valores experimentales (Ki, IC50, EC50, Kd). El usuario puede autorizarlo en Ajustes → Fronteras de red.",
             }
         except BridgeError:
             return {"status": "unavailable", "message": "No se pudo verificar el permiso de red para ChEMBL."}

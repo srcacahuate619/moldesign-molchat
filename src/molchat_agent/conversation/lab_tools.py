@@ -238,12 +238,15 @@ def list_evaluations_tool(bridge: MolDesignBridge) -> Tool:
             cleaned["in_moldex"] = in_moldex
             items.append(cleaned)
 
+        total_count = int(data.get("total", len(items)))
+        eff_page_size = max(1, int(data.get("page_size", page_size)))
         return {
             "status": "ok",
             "source": "MolDesign GET /history/evaluations",
             "page": int(data.get("page", page)),
-            "page_size": int(data.get("page_size", page_size)),
-            "total": int(data.get("total", len(items))),
+            "page_size": eff_page_size,
+            "total_pages": max(1, (total_count + eff_page_size - 1) // eff_page_size),
+            "total": total_count,
             "has_next": bool(data.get("has_next", False)),
             "only_moldex": only_moldex,
             "evaluations": items,
