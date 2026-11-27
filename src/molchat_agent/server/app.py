@@ -1799,6 +1799,12 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                     turn_exact.update(nums)
                     verified.update(nums)
                     _record_tool_context(result)
+                else:
+                    try:
+                        err_raw = json.dumps(result, ensure_ascii=False, allow_nan=False)[:8000]
+                        tool_id_literals.update(context_literals(err_raw))
+                    except (TypeError, ValueError):
+                        pass
                     evidence.append({
                         "tool": inner.name,
                         "label": str(label_fn(args, result) if label_fn else inner.name)[:80],
@@ -1992,6 +1998,9 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         context += "\n" + json.dumps(displayed_refs, ensure_ascii=False) + "\n" + json.dumps(receptor_results, ensure_ascii=False) + "\n" + json.dumps(random_receptor_results, ensure_ascii=False) + "\n" + json.dumps(evidence, ensure_ascii=False)
         if tool_contexts:
             context += "\n" + "\n".join(tool_contexts)
+        for num in list(verified) + list(exact):
+            if 1000 <= num <= 1e12 and abs(num - round(num)) < 1e-6:
+                tool_id_literals.add(f"{int(round(num)):,}".replace(",", " "))
         literals = context_literals(context) | tool_id_literals
         if displayed_refs:
             # PubChem's cited glossary states this; protect the phrase, not the

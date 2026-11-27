@@ -720,3 +720,11 @@ async def test_hyphenless_uuid_and_sha256_ic95_identifier_preservation(tmp_path,
         assert "IMPORTANTE" in h.tool_results[3]["message"]
         assert "[dato no verificado]" not in res["text"]
         assert len(res["suggested_actions"]) == 1
+
+        # Space-grouped thousands (e.g. "36 400", "10 000") and IC50/EC50 identifiers on denied must not false-redact
+        res_denied = await h.say(
+            "Busca tetrabenazina en ChEMBL",
+            script=[call("chembl_lookup", {"query": "tetrabenazine"}, "d1")],
+            final="ChEMBL desautorizado; sin valores IC50 o EC50 disponibles.",
+        )
+        assert "[dato no verificado]" not in res_denied["text"]
