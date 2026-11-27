@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from typing import Any, AsyncIterator
 from urllib.parse import urlsplit
 
@@ -51,10 +52,13 @@ class OpenAICompatibleProvider:
                  model: str | None = None, temperature: float = 0.1,
                  json_mode: str | None = None, disable_thinking: bool | None = None,
                  client: httpx.AsyncClient | None = None,
-                 provider_id: str | None = None) -> None:
-        # Un proveedor del catálogo (openai, deepseek, nvidia...) es una instancia
+                 provider_id: str | None = None,
+                 extra_headers: dict[str, str] | None = None) -> None:
+        # Un proveedor del catálogo (openai, opencode-go, deepseek, nvidia...) es una instancia
         # con su id; sin id queda el genérico de siempre.
         self.id = provider_id or type(self).id
+        self._session_id = f"molchat-{uuid.uuid4().hex[:16]}"
+        self._extra_headers = dict(extra_headers or {})
         config = load_config()
         self.json_mode = json_mode if json_mode is not None else config.openai_compat_json_mode
         if self.json_mode not in ("schema", "object"):
@@ -108,10 +112,13 @@ class OpenAICompatibleProvider:
             await self._client.aclose()
             self._client = None
 
-    def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
+    def _headers(self, session_id: str | None = None) -> dict[str, str]:
+        headers = {"Content-Type": "application/json", **self._extra_headers}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
+        if self.id == "opencode-go":
+            headers.setdefault("User-Agent", "MolChat/1.0")
+            headers["x-opencode-session"] = session_id or self._session_id
         return headers
 
     async def health(self) -> HealthCheckResult:

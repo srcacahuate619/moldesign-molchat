@@ -60,3 +60,18 @@ def test_esquema_desconocido_no_se_carga(tmp_path):
     ruta.write_text(json.dumps({"schema": "otro/1", "proveedores": []}), encoding="utf-8")
     with pytest.raises(ValueError):
         catalogo.cargar(ruta)
+
+
+def test_opencode_go_esta_en_el_catalogo_y_envia_cabecera_de_sesion():
+    from molchat_agent.providers.registry import construir
+
+    entrada = catalogo.por_id("opencode-go")
+    assert entrada is not None
+    assert entrada.host == "opencode.ai"
+    assert entrada.base_url == "https://opencode.ai/zen/go/v1"
+    assert entrada.remoto and entrada.requiere_clave
+    proveedor = construir(entrada, api_key="test-oc-key", modelo="deepseek-v4-pro")
+    headers = proveedor._headers()
+    assert headers["Authorization"] == "Bearer test-oc-key"
+    assert headers["x-opencode-session"].startswith("molchat-")
+    assert "MolChat" in headers["User-Agent"]

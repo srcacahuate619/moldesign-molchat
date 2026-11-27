@@ -6,11 +6,13 @@ import { strings } from "../lib/i18n";
 
 afterEach(cleanup);
 
-const { mockGet, mockCancel, mockStream, mockListJobs } = vi.hoisted(() => ({
+const { mockGet, mockCancel, mockStream, mockListJobs, mockListConvs, mockDeleteConv } = vi.hoisted(() => ({
   mockGet: vi.fn(),
   mockCancel: vi.fn(),
   mockStream: vi.fn(),
   mockListJobs: vi.fn().mockResolvedValue([]),
+  mockListConvs: vi.fn().mockResolvedValue([]),
+  mockDeleteConv: vi.fn().mockResolvedValue({ deleted: true }),
 }));
 
 vi.mock("../lib/api", async (importOriginal) => {
@@ -22,6 +24,8 @@ vi.mock("../lib/api", async (importOriginal) => {
       getExecution: mockGet,
       cancelExecution: mockCancel,
       listHarnessJobs: mockListJobs,
+      listConversations: mockListConvs,
+      deleteConversation: mockDeleteConv,
     },
     openEventStream: mockStream,
   };
@@ -88,5 +92,39 @@ describe("Jobs", () => {
     );
     fireEvent.click(screen.getByText("Cancelar trabajo"));
     await waitFor(() => expect(mockCancel).toHaveBeenCalledWith("test-token", "e-1"));
+  });
+
+  it("unifies conversations with their linked tool traces and groups repeated pubchem lookups", async () => {
+    const onOpen = vi.fn();
+    mockListConvs.mockResolvedValueOnce([
+      { id: "conv-1", summary: "VMAT2 serie", updated_at: 1700000000, message_count: 6 },
+    ]);
+    mockListJobs.mockResolvedValueOnce([
+      {
+        id: "job-vmat2",
+        conversation_id: "conv-1",
+        state: "completed",
+        created_at: 1700000000,
+        steps: [
+          { id: "s1", tool: "create_case", status: "created", detail: "name: VMAT2" },
+          { id: "s2", tool: "pubchem_lookup", status: "ok", detail: "name: aspirin" },
+          { id: "s3", tool: "pubchem_lookup", status: "ok", detail: "name: ketanserin" },
+          { id: "s4", tool: "pubchem_lookup", status: "ok", detail: "name: valbenazine" },
+        ],
+      },
+    ]);
+    render(
+      <Jobs
+        token="test-token"
+        t={(key) => strings("es")[key]}
+        focusId={null}
+        onOpenConversation={onOpen}
+        onSessionInvalid={() => {}}
+      />,
+    );
+    expect(await screen.findByText("VMAT2 serie")).toBeInTheDocument();
+    expect(screen.getByText("× 3")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Abrir" }));
+    expect(onOpen).toHaveBeenCalledWith("conv-1");
   });
 });

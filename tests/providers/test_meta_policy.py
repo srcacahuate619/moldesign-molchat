@@ -88,7 +88,7 @@ def test_factory_registers_meta_and_survives_bad_config():
 
     registry = build_registry(load_config({}))
     assert registry.ids() == ["anthropic", "baseten-hackathon", "deepseek", "fake", "gemini", "llama-server",
-                              "meta", "nvidia", "ollama", "openai"]
+                              "meta", "nvidia", "ollama", "openai", "opencode-go"]
     assert registry.active_id is None  # sin proveedor por defecto
 
     broken = build_registry(load_config({"META_MODEL": "muse-spark-1.3-contributor"}))

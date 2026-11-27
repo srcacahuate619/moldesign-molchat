@@ -127,6 +127,34 @@ export interface CatalogEntry {
   epistemic_class: string;
 }
 
+export interface SavedPlanParams {
+  case_name?: string;
+  pdb_id?: string;
+  ligands?: string[];
+  threshold_kcal?: number;
+  stop?: "first" | "all";
+  save?: boolean;
+  video?: boolean;
+  preparation?: boolean;
+  package?: boolean;
+  prompt?: string;
+}
+
+export interface SavedPlan {
+  id: string;
+  name: string;
+  description: string;
+  kind: "iteration" | "comparison" | "template";
+  params: SavedPlanParams;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ProviderSummary {
+  hosted: boolean;
+  active: { id: string; name: string; model: string; remote: boolean } | null;
+}
+
 async function request(
   token: string,
   path: string,
@@ -167,7 +195,26 @@ export const api = {
     if (!response.ok) return {};
     return (await response.json()) as { stt?: string };
   },
+  providerSummary: (t: string) =>
+    request(t, "/v1/provider-summary") as Promise<ProviderSummary>,
   catalog: (t: string) => request(t, "/v1/catalog") as Promise<CatalogEntry[]>,
+  listSavedPlans: (t: string) => request(t, "/v1/saved-plans") as Promise<SavedPlan[]>,
+  createSavedPlan: (
+    t: string,
+    body: { name: string; description?: string; kind: SavedPlan["kind"]; params: SavedPlanParams },
+  ) => postJson(t, "/v1/saved-plans", body) as Promise<SavedPlan>,
+  updateSavedPlan: (
+    t: string,
+    id: string,
+    body: Partial<{ name: string; description: string; kind: SavedPlan["kind"]; params: SavedPlanParams }>,
+  ) =>
+    request(t, `/v1/saved-plans/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }) as Promise<SavedPlan>,
+  deleteSavedPlan: (t: string, id: string) =>
+    request(t, `/v1/saved-plans/${encodeURIComponent(id)}`, { method: "DELETE" }),
   pubchemPermission: (t: string) => request(t, "/v1/pubchem/permission") as Promise<{ authorized: boolean; offline: boolean }>,
   setPubchemPermission: (t: string, grant: boolean) => request(t, "/v1/pubchem/permission", { method: grant ? "POST" : "DELETE" }) as Promise<{ authorized: boolean; offline: boolean }>,
   selectPubchem: (t: string, conversation: string, cid: number) =>

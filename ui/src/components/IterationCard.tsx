@@ -10,7 +10,7 @@ import { loadSmilesInHost } from "../lib/smilesHost";
 import { renderVideoInHost } from "../lib/molcyHost";
 import { newNoticeId, notifyHost } from "../lib/hostNotify";
 import { reportProgress, reportStatus, type BubbleStatus, type PlanProgress, type ProgressPhase, type ProgressStepState } from "../lib/hostStatus";
-import { StepDoneIcon, StepFailedIcon, StepPendingIcon, StepRunningIcon, StepSkippedIcon } from "./Icons";
+import { BookmarkIcon, StepDoneIcon, StepFailedIcon, StepPendingIcon, StepRunningIcon, StepSkippedIcon } from "./Icons";
 
 type Phase = "pending" | "running" | "done" | "cancelled" | "interrupted";
 
@@ -141,13 +141,15 @@ function summaryOf(value: unknown): Summary | null {
  * run), so it relays those requests exactly as a chat turn does, and shows each molecule as it is evaluated.
  */
 export default function IterationCard({
-  proposal, token, t, onSessionInvalid,
+  proposal, token, t, onSessionInvalid, onSavePlan,
 }: {
   proposal: WorkflowProposal;
   token: string;
   t: (key: StringKey) => string;
   onSessionInvalid: () => void;
+  onSavePlan?: (proposal: WorkflowProposal) => void;
 }) {
+  const [savedAsPlan, setSavedAsPlan] = useState(false);
   const [phase, setPhase] = useState<Phase>("pending");
   const [rows, setRows] = useState<Row[]>(() => proposal.molecules.map(blank));
   const [message, setMessage] = useState<string | null>(null);
@@ -363,8 +365,19 @@ export default function IterationCard({
         <>
           <p className="muted">{t("iteration.pending")}</p>
           <div className="action-buttons">
-            <button type="button" onClick={approve}>{t("iteration.approve")}</button>
-            <button type="button" onClick={() => void cancel()}>{t("iteration.cancel")}</button>
+            <button type="button" className="btn-primary" onClick={approve}>{t("iteration.approve")}</button>
+            <button type="button" className="btn-ghost" onClick={() => void cancel()}>{t("iteration.cancel")}</button>
+            {onSavePlan && (
+              <button
+                type="button"
+                className="btn-accent-soft btn-sm btn-inline"
+                disabled={savedAsPlan}
+                onClick={() => { onSavePlan(proposal); setSavedAsPlan(true); }}
+              >
+                <BookmarkIcon />
+                <span>{t(savedAsPlan ? "plans.savedFromChat" : "plans.saveFromChat")}</span>
+              </button>
+            )}
           </div>
         </>
       )}
@@ -386,10 +399,21 @@ export default function IterationCard({
           ) : summary.state !== "interrupted" && summary.state !== "failed" ? <p>{t("iteration.noneQualified")}</p> : null}
           {summary.notes.length > 0 && <ul>{summary.notes.map((note, index) => <li key={index} className="muted">{note}</li>)}</ul>}
           <div className="action-buttons">
-            {files.includes("cuaderno.pdf") && <button type="button" onClick={() => void download("cuaderno.pdf")}>{t("iteration.notebook")}</button>}
-            {files.includes("cuaderno.md") && !files.includes("cuaderno.pdf") && <button type="button" onClick={() => void download("cuaderno.md")}>{t("iteration.notebookMd")}</button>}
-            {files.includes("entrega.zip") && <button type="button" onClick={() => void download("entrega.zip")}>
+            {files.includes("cuaderno.pdf") && <button type="button" className="btn-primary btn-sm" onClick={() => void download("cuaderno.pdf")}>{t("iteration.notebook")}</button>}
+            {files.includes("cuaderno.md") && !files.includes("cuaderno.pdf") && <button type="button" className="btn-primary btn-sm" onClick={() => void download("cuaderno.md")}>{t("iteration.notebookMd")}</button>}
+            {files.includes("entrega.zip") && <button type="button" className="btn-ghost btn-sm" onClick={() => void download("entrega.zip")}>
               {t(summary.videoPending ? "iteration.deliverableNow" : "iteration.deliverable")}</button>}
+            {onSavePlan && (
+              <button
+                type="button"
+                className="btn-accent-soft btn-sm btn-inline"
+                disabled={savedAsPlan}
+                onClick={() => { onSavePlan(proposal); setSavedAsPlan(true); }}
+              >
+                <BookmarkIcon />
+                <span>{t(savedAsPlan ? "plans.savedFromChat" : "plans.saveFromChat")}</span>
+              </button>
+            )}
           </div>
           {summary.videoPending && files.includes("entrega.zip") && <p className="muted" role="note">{t("iteration.videoPendingWarn")}</p>}
           {summary.paths["entrega.zip"] && <p className="muted">{t("iteration.savedAt")}: {summary.paths["entrega.zip"]}</p>}

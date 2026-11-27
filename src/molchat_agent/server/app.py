@@ -794,6 +794,136 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             return _error(404, "ejecución no encontrada")
         return JSONResponse({"cancelled": changed, "detail": detail})
 
+    _SAVED_PLAN_KINDS = frozenset({"iteration", "comparison", "template"})
+
+    def _validate_saved_plan_body(payload: Any, *, partial: bool = False) -> tuple[dict[str, Any] | None, str | None]:
+        if not isinstance(payload, dict):
+            return None, "el cuerpo debe ser un objeto"
+        cleaned: dict[str, Any] = {}
+        if "name" in payload or not partial:
+            name = payload.get("name")
+            if not isinstance(name, str) or not (1 <= len(name.strip()) <= 100):
+                return None, "el nombre del plan debe tener entre 1 y 100 caracteres"
+            cleaned["name"] = name.strip()
+        if "description" in payload:
+            desc = payload.get("description")
+            if not isinstance(desc, str) or len(desc) > 300:
+                return None, "la descripción no puede superar 300 caracteres"
+            cleaned["description"] = desc.strip()
+        elif not partial:
+            cleaned["description"] = ""
+        if "kind" in payload:
+            kind = payload.get("kind")
+            if kind not in _SAVED_PLAN_KINDS:
+                return None, "tipo de plan no válido"
+            cleaned["kind"] = kind
+        elif not partial:
+            cleaned["kind"] = "iteration"
+        if "params" in payload or not partial:
+            params = payload.get("params")
+            if not isinstance(params, dict):
+                return None, "params debe ser un objeto JSON"
+            if len(json.dumps(params, ensure_ascii=False)) > 16_384:
+                return None, "los parámetros superan el límite permitido"
+            cleaned["params"] = params
+        return cleaned, None
+
+    async def list_saved_plans(request: Request) -> JSONResponse:
+        session = await need_chat(request)
+        try:
+            return JSONResponse(state.memory.list_saved_plans(session.sub))
+        except PersistenciaFallida:
+            return _error(503, "no se pudieron cargar los planes guardados")
+
+    async def create_saved_plan(request: Request) -> JSONResponse:
+        session = await need_chat(request)
+        payload = await read_json(request)
+        cleaned, err = _validate_saved_plan_body(payload, partial=False)
+        if err or cleaned is None:
+            return _error(400, err or "datos no válidos")
+        try:
+            created = state.memory.create_saved_plan(
+                session.sub,
+                name=cleaned["name"],
+                description=cleaned["description"],
+                kind=cleaned["kind"],
+                params=cleaned["params"],
+            )
+            return JSONResponse(created, status_code=201)
+        except PersistenciaFallida:
+            return _error(503, "no se pudo guardar el plan")
+
+    async def update_saved_plan(request: Request) -> JSONResponse:
+        session = await need_chat(request)
+        payload = await read_json(request)
+        cleaned, err = _validate_saved_plan_body(payload, partial=True)
+        if err or cleaned is None:
+            return _error(400, err or "datos no válidos")
+        try:
+            updated = state.memory.update_saved_plan(
+                session.sub,
+                request.path_params["plan_id"],
+                name=cleaned.get("name"),
+                description=cleaned.get("description"),
+                kind=cleaned.get("kind"),
+                params=cleaned.get("params"),
+            )
+        except PersistenciaFallida:
+            return _error(503, "no se pudo actualizar el plan")
+        if updated is None:
+            return _error(404, "plan guardado no encontrado")
+        return JSONResponse(updated)
+
+    async def delete_saved_plan(request: Request) -> JSONResponse:
+        session = await need_chat(request)
+        try:
+            deleted = state.memory.delete_saved_plan(session.sub, request.path_params["plan_id"])
+        except PersistenciaFallida:
+            return _error(503, "no se pudo eliminar el plan")
+        if not deleted:
+            return _error(404, "plan guardado no encontrado")
+        return JSONResponse({"deleted": True})
+
+    async def provider_summary(request: Request) -> JSONResponse:
+        """Resumen público del motor activo para la cabecera (nunca devuelve claves)."""
+        await need_read(request)
+        if state.hosted and state.bridge is not None:
+            try:
+                datos = await state.bridge.with_token(platform_token(request)).proveedores_de_cuenta()
+                activo_id = datos.get("activo")
+                fila = next((p for p in (datos.get("proveedores") or [])
+                             if isinstance(p, dict) and p.get("id") == activo_id), None)
+                if fila:
+                    return JSONResponse({
+                        "hosted": True,
+                        "active": {
+                            "id": str(fila.get("id") or ""),
+                            "name": str(fila.get("nombre") or fila.get("id") or ""),
+                            "model": str(fila.get("modelo") or ""),
+                            "remote": bool(fila.get("remoto", True)),
+                        },
+                    })
+                return JSONResponse({"hosted": True, "active": None})
+            except BridgeError:
+                return JSONResponse({"hosted": True, "active": None})
+        active_id = state.provider_id or state.registry.active_id
+        if not active_id:
+            return JSONResponse({"hosted": False, "active": None})
+        try:
+            prov = state.registry.get(active_id)
+            dest = state.registry.destination(active_id)
+            return JSONResponse({
+                "hosted": False,
+                "active": {
+                    "id": prov.id,
+                    "name": prov.get_info().name,
+                    "model": prov.config.model,
+                    "remote": dest.is_remote,
+                },
+            })
+        except Exception:  # noqa: BLE001
+            return JSONResponse({"hosted": False, "active": None})
+
     async def transcribe(request: Request) -> JSONResponse:
         await need_transcribe(request)
         hosted_platform = state.hosted and state.bridge is not None
@@ -874,7 +1004,12 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         routes=[
             Route("/v1/health", health, methods=["GET"]),
             Route("/v1/version", version, methods=["GET"]),
+            Route("/v1/provider-summary", provider_summary, methods=["GET"]),
             Route("/v1/catalog", get_catalog, methods=["GET"]),
+            Route("/v1/saved-plans", list_saved_plans, methods=["GET"]),
+            Route("/v1/saved-plans", create_saved_plan, methods=["POST"]),
+            Route("/v1/saved-plans/{plan_id}", update_saved_plan, methods=["PUT"]),
+            Route("/v1/saved-plans/{plan_id}", delete_saved_plan, methods=["DELETE"]),
             Route("/v1/conversations", create_conversation, methods=["POST"]),
             Route("/v1/case-requests/{request_id}/result", case_result, methods=["POST"]),
             Route("/v1/smiles-requests/{request_id}/result", smiles_result, methods=["POST"]),

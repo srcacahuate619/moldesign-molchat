@@ -132,4 +132,4 @@ def test_build_registry_from_config():
     assert registry.profile == "default"
     assert registry.active_id == "fake"
     assert registry.ids() == ["anthropic", "baseten-hackathon", "deepseek", "fake", "gemini", "llama-server",
-                              "meta", "nvidia", "ollama", "openai"]
+                              "meta", "nvidia", "ollama", "openai", "opencode-go"]

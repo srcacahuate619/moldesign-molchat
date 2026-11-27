@@ -6,9 +6,11 @@ import { strings } from "../lib/i18n";
 
 afterEach(cleanup);
 
-const { mockPropose, mockSubmit } = vi.hoisted(() => ({
+const { mockPropose, mockSubmit, mockListSaved, mockCreateSaved } = vi.hoisted(() => ({
   mockPropose: vi.fn(),
   mockSubmit: vi.fn(),
+  mockListSaved: vi.fn().mockResolvedValue([]),
+  mockCreateSaved: vi.fn(),
 }));
 
 vi.mock("../lib/api", async (importOriginal) => {
@@ -19,6 +21,8 @@ vi.mock("../lib/api", async (importOriginal) => {
       ...original.api,
       proposePlan: mockPropose,
       submitExecution: mockSubmit,
+      listSavedPlans: mockListSaved,
+      createSavedPlan: mockCreateSaved,
     },
   };
 });
@@ -96,5 +100,36 @@ describe("Plans", () => {
       approved_steps: ["s1"],
     });
     expect(onExecuted).toHaveBeenCalledWith("e-1");
+  });
+
+  it("edits variables of a reusable protocol and launches it in Chat", async () => {
+    const onRunInChat = vi.fn();
+    mockCreateSaved.mockResolvedValue({
+      id: "saved-1",
+      name: "Barrido de serie con regla de parada",
+      description: "",
+      kind: "iteration",
+      params: { case_name: "VMAT2-serie", pdb_id: "7E2Y", ligands: ["aspirin", "ketanserin", "valbenazine"], threshold_kcal: -9.0 },
+      created_at: 1,
+      updated_at: 1,
+    });
+    render(
+      <Plans
+        token="test-token"
+        catalog={CATALOG}
+        locale="es"
+        t={(key) => strings("es")[key]}
+        onSessionInvalid={() => {}}
+        onRunInChat={onRunInChat}
+        onExecuted={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Receptor (PDB)"), { target: { value: "7E2Y" } });
+    fireEvent.click(screen.getByRole("button", { name: /Lanzar en Chat/i }));
+    expect(onRunInChat).toHaveBeenCalledTimes(1);
+    expect(onRunInChat.mock.calls[0][0]).toContain("7E2Y");
+
+    fireEvent.click(screen.getByRole("button", { name: "Guardar protocolo" }));
+    await waitFor(() => expect(mockCreateSaved).toHaveBeenCalledTimes(1));
   });
 });

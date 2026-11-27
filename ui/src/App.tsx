@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type CatalogEntry } from "./lib/api";
+import { api, type CatalogEntry, type ProviderSummary } from "./lib/api";
 import { strings, type Locale, type StringKey } from "./lib/i18n";
 import { announceReady, listenForSession } from "./lib/hostSession";
 import Chat from "./components/Chat";
@@ -7,7 +7,7 @@ import Jobs from "./components/Jobs";
 import Plans from "./components/Plans";
 import Settings from "./components/Settings";
 import Unlock from "./components/Unlock";
-import { BotIcon } from "./components/Icons";
+import { BotIcon, ChatIcon, HistoryIcon, PlansIcon, ShieldIcon } from "./components/Icons";
 import "./styles.css";
 
 const SESSION_KEY = "molchat.session";
@@ -21,34 +21,47 @@ export default function App() {
   );
   const [unlockFailed, setUnlockFailed] = useState(false);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
+  const [providerSummary, setProviderSummary] = useState<ProviderSummary | null>(null);
   const [stt, setStt] = useState("none");
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [openConversation, setOpenConversation] = useState<{ id: string; seq: number } | null>(null);
+  const [queuedPrompt, setQueuedPrompt] = useState<{ text: string; seq: number } | null>(null);
   const [locale, setLocale] = useState<Locale>(() =>
     localStorage.getItem(LOCALE_KEY) === "en" ? "en" : "es",
   );
   const [tab, setTab] = useState<Tab>("chat");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
+
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
-  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
-  const t = useCallback(
-    (key: StringKey) => strings(locale)[key],
-    [locale],
-  );
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  const t = useCallback((key: StringKey) => strings(locale)[key], [locale]);
+
+  const refreshProvider = useCallback(async (candidate: string) => {
+    try {
+      setProviderSummary(await api.providerSummary(candidate));
+    } catch {
+      // Optional metadata: keep the shell functional even if summary is absent.
+    }
+  }, []);
 
   const connect = useCallback(async (candidate: string) => {
     try {
       setCatalog(await api.catalog(candidate)); // validates the session, nothing else
       const info = await api.version();
       setStt(typeof info.stt === "string" ? info.stt : "none");
+      void refreshProvider(candidate);
       sessionStorage.setItem(SESSION_KEY, candidate);
       setUnlockFailed(false);
       setToken(candidate);
     } catch {
       setUnlockFailed(true);
     }
-  }, []);
+  }, [refreshProvider]);
 
   const disconnect = useCallback(async () => {
     if (token) {
@@ -60,6 +73,7 @@ export default function App() {
     }
     sessionStorage.removeItem(SESSION_KEY);
     setToken(null);
+    setProviderSummary(null);
     setTab("chat");
   }, [token]);
 
@@ -68,8 +82,6 @@ export default function App() {
     setToken(null);
   }, []);
 
-  // Hosted in MolDesign: announce readiness once; the desktop answers with
-  // our session token (loopback postMessage, never URL). Standalone: inert.
   useEffect(() => {
     const unlisten = listenForSession((candidate, hostLocale, hostTheme) => {
       if (hostTheme) setTheme(hostTheme);
@@ -86,50 +98,96 @@ export default function App() {
   if (!token) {
     return <Unlock t={t} failed={unlockFailed} onConnect={(v) => void connect(v)} />;
   }
+
+  const activeEngine = providerSummary?.active ?? null;
+  const engineDotColor = !activeEngine
+    ? "var(--dim)"
+    : activeEngine.remote
+      ? "var(--warn)"
+      : "var(--ok)";
+  const engineLabel = !activeEngine
+    ? t("header.deterministic")
+    : activeEngine.remote
+      ? `${activeEngine.name.split(" ")[0]}${activeEngine.model ? ` · ${activeEngine.model}` : ` · ${t("header.remote")}`}`
+      : `${t("header.local")} · ${activeEngine.model || activeEngine.name}`;
+
   return (
     <div className="app">
       <header className="app-header">
-        <h1><BotIcon />{t("app.title")}</h1>
+        <div className="app-header-top">
+          <h1 className="app-brand">
+            <span className="brand-mark">
+              <BotIcon size={17} />
+            </span>
+            <span>{t("app.title")}</span>
+          </h1>
+          <span className="engine-pill" title={engineLabel}>
+            <span className="status-dot" style={{ background: engineDotColor }} aria-hidden="true" />
+            <span>{engineLabel}</span>
+          </span>
+        </div>
+
         <nav aria-label={t("app.title")}>
           <button
+            type="button"
             className={tab === "chat" ? "active" : ""}
             aria-current={tab === "chat" ? "page" : undefined}
             onClick={() => setTab("chat")}
           >
-            {t("nav.chat")}
+            <ChatIcon />
+            <span>{t("nav.chat")}</span>
           </button>
           <button
+            type="button"
             className={tab === "plans" ? "active" : ""}
             aria-current={tab === "plans" ? "page" : undefined}
             onClick={() => setTab("plans")}
           >
-            {t("nav.plans")}
+            <PlansIcon />
+            <span>{t("nav.plans")}</span>
           </button>
           <button
+            type="button"
             className={tab === "jobs" ? "active" : ""}
             aria-current={tab === "jobs" ? "page" : undefined}
             onClick={() => setTab("jobs")}
           >
-            {t("nav.jobs")}
+            <HistoryIcon />
+            <span>{t("nav.jobs")}</span>
           </button>
           <button
+            type="button"
             className={tab === "settings" ? "active" : ""}
             aria-current={tab === "settings" ? "page" : undefined}
             onClick={() => setTab("settings")}
           >
-            {t("nav.settings")}
+            <ShieldIcon />
+            <span>{t("nav.settings")}</span>
           </button>
         </nav>
       </header>
+
       {tab === "chat" && (
-        <Chat token={token} lang={locale} t={t} onSessionInvalid={sessionInvalid} />
+        <Chat
+          token={token}
+          lang={locale}
+          t={t}
+          openConversation={openConversation}
+          queuedPrompt={queuedPrompt}
+          onSessionInvalid={sessionInvalid}
+        />
       )}
       {tab === "plans" && (
         <Plans
           token={token}
           catalog={catalog}
+          locale={locale}
           t={t}
           onSessionInvalid={sessionInvalid}
+          onRunInChat={(text) => {
+            setQueuedPrompt((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }));
+            setTab("chat");
+          }}
           onExecuted={(id) => {
             setFocusId(id);
             setTab("jobs");
@@ -141,6 +199,10 @@ export default function App() {
           token={token}
           t={t}
           focusId={focusId}
+          onOpenConversation={(id) => {
+            setOpenConversation((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }));
+            setTab("chat");
+          }}
           onSessionInvalid={sessionInvalid}
         />
       )}

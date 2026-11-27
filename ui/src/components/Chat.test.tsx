@@ -41,12 +41,14 @@ vi.mock("../lib/api", async (importOriginal) => {
   };
 });
 
-function renderChat() {
+function renderChat(extra?: { openConversation?: { id: string; seq: number } | null; queuedPrompt?: { text: string; seq: number } | null }) {
   return render(
     <Chat
       token="test-token"
       lang="es"
       t={(key) => strings("es")[key]}
+      openConversation={extra?.openConversation}
+      queuedPrompt={extra?.queuedPrompt}
       onSessionInvalid={() => {}}
     />,
   );
@@ -75,13 +77,10 @@ describe("Chat error turn with idempotent retry", () => {
     expect(mockStream).toHaveBeenCalledTimes(1);
   });
   it("restores selectable references when reopening a conversation", async () => {
-    mockList.mockResolvedValue([{ id: "conv", summary: "Consulta", message_count: 2 }]);
     mockGet.mockResolvedValue({ messages: [{ role: "user", content: "aspirina" }, { role: "assistant", content: "Elige" }],
       pending_references: [{ cid: 2244, name: "Aspirin", source: "https://pubchem.ncbi.nlm.nih.gov/compound/2244" },
         { cid: 2245, name: "Otra", source: "https://pubchem.ncbi.nlm.nih.gov/compound/2245" }] });
-    renderChat();
-    fireEvent.click(screen.getByRole("button", { name: /mostrar historial/i }));
-    fireEvent.click(await screen.findByText(/Consulta/));
+    renderChat({ openConversation: { id: "conv", seq: 1 } });
     expect(await screen.findByRole("link", { name: /Aspirin/ })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Seleccionar" })).toHaveLength(2);
   });
@@ -106,14 +105,11 @@ describe("Chat error turn with idempotent retry", () => {
     expect(screen.queryByRole("button", { name: "Seleccionar" })).not.toBeInTheDocument();
   });
   it("restores single-result properties after reopening the conversation", async () => {
-    mockList.mockResolvedValue([{ id: "single-history", summary: "Ibuprofeno", message_count: 2 }]);
     mockGet.mockResolvedValue({ messages: [{ role: "user", content: "ibuprofeno" },
       { role: "assistant", content: "Resultado", references: [{ cid: 3672, name: "Ibuprofen",
         source: "https://pubchem.ncbi.nlm.nih.gov/compound/3672", properties_available: true,
         properties: { MolecularFormula: "C13H18O2" } }] }], pending_references: [] });
-    renderChat();
-    fireEvent.click(screen.getByRole("button", { name: /mostrar historial/i }));
-    fireEvent.click(await screen.findByText(/Ibuprofeno/));
+    renderChat({ openConversation: { id: "single-history", seq: 1 } });
     expect(await screen.findByText("C13H18O2")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Seleccionar" })).not.toBeInTheDocument();
   });
@@ -221,15 +217,12 @@ describe("Chat error turn with idempotent retry", () => {
 
   it("restores only the latest assistant's recommended actions from history", async () => {
     const reference = { cid: 702, name: "Ethanol", source: "https://pubchem.ncbi.nlm.nih.gov/compound/702", properties: { SMILES: "CCO" } };
-    mockList.mockResolvedValue([{ id: "saved-actions", summary: "Etanol", message_count: 4 }]);
     mockGet.mockResolvedValue({ messages: [
       { role: "assistant", content: "Anterior", references: [reference], suggested_actions: [{ kind: "verify_drawing", cid: 702, text: "Verificar dibujo" }] },
       { role: "user", content: "hazlo" },
       { role: "assistant", content: "Comprobado", references: [reference], suggested_actions: [{ kind: "compare_with_moldesign", cid: 702, text: "Comparar con MolDesign" }] },
     ], pending_references: [] });
-    renderChat();
-    fireEvent.click(screen.getByRole("button", { name: /mostrar historial/i }));
-    fireEvent.click(await screen.findByText(/Etanol/));
+    renderChat({ openConversation: { id: "saved-actions", seq: 1 } });
     await screen.findByText("Comprobado");
     expect(screen.getByRole("button", { name: "Comparar con MolDesign" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Verificar dibujo" })).not.toBeInTheDocument();
@@ -361,19 +354,12 @@ describe("Chat error turn with idempotent retry", () => {
     await waitFor(() => expect(mockEvaluate).toHaveBeenCalledWith("run-id", "prueba2"));
     await waitFor(() => expect(mockReportEvaluation).toHaveBeenCalledWith("test-token", "run-id", { status: "started", task_id: "task-123" }));
   });
-  it("keeps history closed until requested in the compact panel", async () => {
-    mockList.mockResolvedValue([{ id: "test-conversation", summary: "Mi conversación", message_count: 2 }]);
+  it("keeps the chat toolbar focused on New conversation while History lives in its own tab", async () => {
     renderChat();
-    await waitFor(() => expect(mockList).toHaveBeenCalled());
-    expect(screen.queryByText(/Mi conversación/)).not.toBeInTheDocument();
-    const toggle = screen.getByRole("button", { name: /mostrar historial/i });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(toggle);
-    expect(screen.getByText(/Mi conversación/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /ocultar historial/i })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /nueva conversación/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /mostrar historial/i })).not.toBeInTheDocument();
   });
   it("shows retry after a failed turn and resends once", async () => {
-    mockList.mockResolvedValue([]);
     mockStream.mockImplementation(
       (
         _token: string,
@@ -386,7 +372,6 @@ describe("Chat error turn with idempotent retry", () => {
       },
     );
     renderChat();
-    await waitFor(() => expect(mockList).toHaveBeenCalled());
     fireEvent.change(screen.getByPlaceholderText(/pregunta/i), {
       target: { value: "hola" },
     });
