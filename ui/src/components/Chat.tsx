@@ -8,6 +8,7 @@ import {
   type Evidence,
   type PubChemReference,
   type SuggestedAction,
+  type TurnNotebookRef,
   type TurnResult,
   type WorkflowProposal,
 } from "../lib/api";
@@ -44,6 +45,8 @@ interface Message {
   /** Tool trace for the completed turn (collapsible summary). */
   steps?: ActivityStep[];
   latencyMs?: number;
+  /** Live only: downloadable analysis notebook (PDF/MD) for turns with tool evidence. */
+  notebook?: TurnNotebookRef;
 }
 
 const ACTIVE_CONVERSATION = "molchat.activeConversation";
@@ -377,6 +380,13 @@ export default function Chat({
                 selectable: (result.references?.length ?? 0) > 1,
                 steps: Array.isArray(result.steps) ? result.steps : undefined,
                 latencyMs: typeof result.latency_ms === "number" ? result.latency_ms : undefined,
+                notebook:
+                  result.notebook &&
+                  typeof result.notebook.id === "string" &&
+                  Array.isArray(result.notebook.files) &&
+                  result.notebook.files.length > 0
+                    ? result.notebook
+                    : undefined,
               },
             ]);
           } else if (kind === "error") {
@@ -417,6 +427,24 @@ export default function Chat({
       });
     },
     [token],
+  );
+
+  const downloadTurnNotebook = useCallback(
+    async (notebookId: string, name: string) => {
+      try {
+        const blob = await api.turnNotebookFile(token, notebookId, name);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) onSessionInvalid();
+        else setError(t("chat.notebookError"));
+      }
+    },
+    [token, onSessionInvalid, t],
   );
 
   const starters = [t("chat.starter1"), t("chat.starter2"), t("chat.starter3")];
@@ -657,6 +685,28 @@ export default function Chat({
                       onSavePlan={saveWorkflowAsPlan}
                     />
                   ))}
+                {message.role === "assistant" && message.notebook && (
+                  <div className="turn-notebook-bar" role="group" aria-label={t("chat.notebookPdf")}>
+                    {message.notebook.files.includes("cuaderno.pdf") && (
+                      <button
+                        type="button"
+                        className="btn-accent-soft btn-sm"
+                        onClick={() => void downloadTurnNotebook(message.notebook!.id, "cuaderno.pdf")}
+                      >
+                        {t("chat.notebookPdf")}
+                      </button>
+                    )}
+                    {message.notebook.files.includes("cuaderno.md") && (
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        onClick={() => void downloadTurnNotebook(message.notebook!.id, "cuaderno.md")}
+                      >
+                        {t("chat.notebookMd")}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {message.role === "assistant" &&
                   index === messages.length - 1 &&
                   !message.selectable &&

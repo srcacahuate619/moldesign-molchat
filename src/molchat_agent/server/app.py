@@ -51,8 +51,8 @@ from ..conversation.product_actions import (ACTIONS_GUIDANCE, Proposal, get_batc
                                             propose_batch_screening_tool, propose_dossier_export_tool,
                                             propose_selectivity_panel_tool, run_proposal,
                                             save_to_moldex_tool, view as proposal_view)
-from ..lang import tr, using, valid as valid_lang
-from ..workflows.notebook import now_iso
+from ..lang import current as current_lang, tr, using, valid as valid_lang
+from ..workflows.notebook import build_turn_notebook, now_iso, render_turn_markdown, render_turn_pdf
 from ..workflows.run_record import molecule_source
 from ..workflows.service import (HostRelay, PlatformHttp, WorkflowProposal, complete_video, execute as execute_workflow, new_workflow,
                                  video_pending,
@@ -666,6 +666,24 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         return Response(workflow.files[name], media_type=media,
                         headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
+    async def turn_notebook_file(request: Request) -> Response:
+        session = await need_chat(request)
+        notebook_id = request.path_params["notebook_id"]
+        name = request.path_params["name"]
+        entry = state.turn_notebooks.get(notebook_id)
+        if entry is None:
+            return _error(404, "cuaderno no encontrado o caducado")
+        nb_owner, created_at, files = entry
+        if nb_owner != session.sub or time.monotonic() - created_at > 3600.0:
+            if time.monotonic() - created_at > 3600.0:
+                state.turn_notebooks.pop(notebook_id, None)
+            return _error(404, "cuaderno no encontrado o caducado")
+        if name not in files:
+            return _error(404, "archivo no encontrado")
+        media = "application/pdf" if name.endswith(".pdf") else "text/markdown; charset=utf-8"
+        return Response(files[name], media_type=media,
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
     async def list_harness_jobs(request: Request) -> JSONResponse:
         session = await need_chat(request)
         try:
@@ -1081,6 +1099,7 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             Route("/v1/workflows/{workflow_id}/run", workflow_run, methods=["POST"]),
             Route("/v1/workflows/{workflow_id}/cancel", workflow_cancel, methods=["POST"]),
             Route("/v1/workflows/{workflow_id}/files/{name}", workflow_file, methods=["GET"]),
+            Route("/v1/notebooks/{notebook_id}/files/{name}", turn_notebook_file, methods=["GET"]),
             Route("/v1/harness-jobs", list_harness_jobs, methods=["GET"]),
             Route("/v1/pubchem/permission", pubchem_permission, methods=["GET", "POST", "DELETE"]),
             Route("/v1/network/permissions/{service}", network_permission, methods=["GET", "POST", "DELETE"]),
@@ -1990,7 +2009,10 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         tools = [tool for tool in tools if tool.name not in direct_writes]
     if not registro.content_granted(provider.id):
         tools = []
-    task = asyncio.create_task(run_tool_loop(provider, messages, tools, max_steps=12, observe=observe_tool))
+    task = asyncio.create_task(run_tool_loop(
+        provider, messages, tools, max_steps=12, observe=observe_tool,
+        terminal_tools=("suggest_next_actions",),
+    ))
     next_event = asyncio.create_task(events.get())
     try:
         while True:
@@ -2172,12 +2194,35 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         state.memory.add_message(conv_id, owner, "assistant", answer, references=displayed_refs, evidence=evidence,
                                  comparison_cids=comparison_cids, suggested_actions=suggested_actions,
                                  verified_numbers=sorted(turn_exact)[:2000], pubchem_lookups=turn_lookups[-MAX_KEPT_LOOKUPS:])
+        latency_ms = int((time.monotonic() - started) * 1000)
+        turn_notebook_ref: dict[str, Any] | None = None
+        if trace and answer.strip():
+            nb = build_turn_notebook(
+                prompt=text,
+                answer=answer,
+                steps=trace,
+                evidence=evidence,
+                references=displayed_refs,
+                latency_ms=latency_ms,
+                verified_count=len(verified),
+                lang=current_lang(),
+            )
+            nb_files: dict[str, bytes] = {"cuaderno.md": render_turn_markdown(nb).encode("utf-8")}
+            pdf_bytes = render_turn_pdf(nb)
+            if pdf_bytes:
+                nb_files["cuaderno.pdf"] = pdf_bytes
+            nb_id = uuid.uuid4().hex
+            state.turn_notebooks[nb_id] = (owner, time.monotonic(), nb_files)
+            while len(state.turn_notebooks) > 24:
+                state.turn_notebooks.popitem(last=False)
+            turn_notebook_ref = {"id": nb_id, "files": sorted(nb_files.keys())}
         yield {"type": "result", "result": {"text": answer, "intent": "harness", "evidence": evidence,
                "references": displayed_refs, "comparison_cids": comparison_cids, "suggested_actions": suggested_actions,
                "action_proposals": [proposal_view(item) for item in new_proposals],
                "workflow_proposals": [item.view() for item in new_workflows], "used_llm": True, "verified_values": sorted(verified),
                "steps": [dict(step) for step in trace],
-               "latency_ms": int((time.monotonic() - started) * 1000)}}
+               **({"notebook": turn_notebook_ref} if turn_notebook_ref else {}),
+               "latency_ms": latency_ms}}
     except (ProviderError, ProviderDisabled, ValueError, RuntimeError) as exc:
         save_trace("failed")
         trace_finished = True

@@ -207,3 +207,80 @@ async def test_an_absurd_number_of_calls_still_ends_the_turn():
 
     with pytest.raises(ProviderError):
         await run_tool_loop(Provider(), [{"role": "user", "content": "hola"}], [Tool("pubchem_lookup", "Busca", SCHEMA, lambda a: a)])
+
+
+@pytest.mark.asyncio
+async def test_terminal_tool_preserves_full_content_without_extra_llm_call():
+    """DeepSeek-style models emit the full report alongside suggest_next_actions; do not discard it."""
+    llm_calls = 0
+    suggested = []
+    report = (
+        "1) Casos abiertos: VMAT2 y pruebas.\n"
+        "2) PLIF de Ketanserina en 8T69: GLU312A a 2.91 Å.\n"
+        "3) Preflight de 8T69 y 1BN1 completado.\n"
+        "4) Recursos reales: GPU disponible."
+    )
+
+    class Provider:
+        async def chat_with_tools(self, messages, _tools):
+            nonlocal llm_calls
+            llm_calls += 1
+            if llm_calls == 1:
+                return {
+                    "role": "assistant",
+                    "content": report,
+                    "tool_calls": [{
+                        "id": "sug-1",
+                        "type": "function",
+                        "function": {"name": "suggest_next_actions", "arguments": json.dumps({"name": "siguiente"})},
+                    }],
+                }
+            raise AssertionError("Should not invoke a second LLM step after terminal_tools + content")
+
+    async def run_suggest(args):
+        suggested.append(args)
+        return {"status": "ok"}
+
+    result = await run_tool_loop(
+        Provider(),
+        [{"role": "user", "content": "resumen"}],
+        [Tool("suggest_next_actions", "Sugiere", SCHEMA, run_suggest)],
+        terminal_tools=("suggest_next_actions",),
+    )
+    assert llm_calls == 1
+    assert len(suggested) == 1
+    assert result.text == report
+    assert not result.exhausted
+
+
+@pytest.mark.asyncio
+async def test_safety_belt_preserves_prior_report_when_final_step_is_short_epilogue():
+    """Even if a non-terminal tool ran alongside a full report, a brief 'arriba' epilogue cannot drop it."""
+    report = (
+        "Resumen completo del laboratorio: "
+        + " ".join(f"dato {i} verificado en MolDesign" for i in range(12))
+    )
+    calls = 0
+
+    class Provider:
+        async def chat_with_tools(self, messages, _tools):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return {
+                    "role": "assistant",
+                    "content": report,
+                    "tool_calls": [call(call_id="c1")["tool_calls"][0]],
+                }
+            return {"role": "assistant", "content": "Ya tienes el resumen completo arriba; elige una opción."}
+
+    async def execute(_args):
+        return {"status": "ok"}
+
+    result = await run_tool_loop(
+        Provider(),
+        [{"role": "user", "content": "resumen"}],
+        [Tool("pubchem_lookup", "Busca", SCHEMA, execute)],
+    )
+    assert report in result.text
+    assert "Ya tienes el resumen completo arriba" in result.text

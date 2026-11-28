@@ -60,6 +60,8 @@ class ServerState:
     #: Audits the selected run in Preparación (optional; absent means the plan declares it unavailable).
     preparation: Any | None = None
     structure_cache: OrderedDict[str, tuple[float, dict[str, str]]] = field(default_factory=OrderedDict)
+    #: Ephemeral chat-turn notebooks (notebook_id -> (owner_sub, created_monotonic, files_by_name)).
+    turn_notebooks: OrderedDict[str, tuple[str, float, dict[str, bytes]]] = field(default_factory=OrderedDict)
     pubchem_client: Any | None = None  # injected only for tests; production creates a restricted client
     # Hosted mode (MOLCHAT_HOST_SECRET set): platform calls forward the
     # request's Bearer instead of a fixed token. `bridge` is the shared
@@ -98,6 +100,7 @@ class ServerState:
     def revoke(self, jti: str) -> None:
         self.revoked.add(jti)
         self.structure_cache.clear()
+        self.turn_notebooks.clear()
 
     def is_revoked(self, jti: str) -> bool:
         return jti in self.revoked

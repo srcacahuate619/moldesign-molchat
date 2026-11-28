@@ -479,3 +479,244 @@ def _render_pdf(nb: dict[str, Any]) -> bytes | None:
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+# ── Chat turn notebook (reuses the same Markdown + ReportLab PDF pipeline) ──────────────────────────
+
+def build_turn_notebook(
+    *,
+    prompt: str,
+    answer: str,
+    steps: list[dict[str, Any]],
+    evidence: list[dict[str, Any]],
+    references: list[dict[str, Any]] | None = None,
+    latency_ms: int = 0,
+    verified_count: int = 0,
+    lang: str = "es",
+) -> dict[str, Any]:
+    """Structured snapshot of a multi-tool chat turn for Markdown / PDF export."""
+    return {
+        "kind": "chat_turn",
+        "lang": lang if lang in ("es", "en") else "es",
+        "created_at": now_iso(),
+        "prompt": str(prompt or "").strip(),
+        "answer": str(answer or "").strip(),
+        "steps": [
+            {
+                "tool": str(step.get("tool") or ""),
+                "detail": str(step.get("detail") or ""),
+                "status": str(step.get("status") or "ok"),
+                "duration_ms": step.get("duration_ms"),
+            }
+            for step in steps
+        ],
+        "evidence": [
+            {
+                "tool": str(ev.get("tool") or ""),
+                "label": str(ev.get("label") or ""),
+                "epistemic_class": str(ev.get("epistemic_class") or ""),
+                "source": str(ev.get("source") or "MolDesign"),
+                "values": {str(k): str(v) for k, v in (ev.get("values") or {}).items()},
+                "error": ev.get("error"),
+            }
+            for ev in evidence
+        ],
+        "references": [
+            {
+                "name": str(ref.get("name") or ""),
+                "cid": ref.get("cid"),
+                "source": str(ref.get("source") or ""),
+            }
+            for ref in (references or [])
+            if isinstance(ref, dict)
+        ],
+        "latency_ms": max(0, int(latency_ms)),
+        "verified_count": max(0, int(verified_count)),
+        "limits": tr(
+            "Este cuaderno recoge únicamente evidencia computacional y registros consultados en MolDesign durante este turno. "
+            "No predice actividad biológica ni sustituye validación experimental.",
+            "This notebook records only computational evidence and MolDesign records queried during this turn. "
+            "It does not predict biological activity or replace experimental validation.",
+        ),
+    }
+
+
+def render_turn_markdown(nb: dict[str, Any]) -> str:
+    """Render a chat turn notebook as deterministic Markdown."""
+    with using(nb.get("lang", "es")):
+        title = tr("Cuaderno de análisis — MolChat", "Analysis notebook — MolChat")
+        out: list[str] = [f"# {title}", ""]
+        out.append(tr("- Fecha (UTC): ", "- Timestamp (UTC): ") + str(nb.get("created_at") or _unrecorded()))
+        out.append(tr("- Herramientas ejecutadas: ", "- Tools executed: ") + str(len(nb.get("steps") or [])))
+        out.append(tr("- Valores verificados: ", "- Verified values: ") + str(nb.get("verified_count", 0)))
+        out.append(tr("- Latencia total: ", "- Total latency: ") + f"{nb.get('latency_ms', 0)} ms")
+        out.append("")
+        out += [tr("## Consulta", "## Request"), "", nb.get("prompt") or _unrecorded(), ""]
+        out += [tr("## Respuesta verificada", "## Verified answer"), "", nb.get("answer") or _unrecorded(), ""]
+        steps = nb.get("steps") or []
+        if steps:
+            out += [
+                tr("## Pasos ejecutados", "## Executed steps"),
+                "",
+                tr("| # | Herramienta | Detalle | Estado | Tiempo |", "| # | Tool | Detail | Status | Time |"),
+                "|---|---|---|---|---|",
+            ]
+            for idx, step in enumerate(steps, 1):
+                dur = f"{step['duration_ms']} ms" if isinstance(step.get("duration_ms"), (int, float)) else "—"
+                detail = str(step.get("detail") or "—").replace("|", "/").replace("\n", " ")
+                out.append(f"| {idx} | `{step.get('tool', '')}` | {detail} | {step.get('status', '')} | {dur} |")
+            out.append("")
+        evidence = nb.get("evidence") or []
+        if evidence:
+            out += [tr("## Evidencia registrada", "## Recorded evidence"), ""]
+            for ev in evidence:
+                header = f"### {ev.get('tool', '')}"
+                if ev.get("label"):
+                    header += f" — {ev['label']}"
+                out.append(header)
+                out.append("")
+                out.append(f"- {tr('Clase epistémica', 'Epistemic class')}: {ev.get('epistemic_class') or '—'}")
+                out.append(f"- {tr('Fuente', 'Source')}: {ev.get('source') or 'MolDesign'}")
+                for k, v in (ev.get("values") or {}).items():
+                    out.append(f"- {k}: {v}")
+                if ev.get("error"):
+                    out.append(f"- {tr('Aviso', 'Note')}: {ev['error']}")
+                out.append("")
+        refs = nb.get("references") or []
+        if refs:
+            out += [tr("## Referencias externas", "## External references"), ""]
+            for ref in refs:
+                cid = f" (PubChem CID {ref['cid']})" if ref.get("cid") else ""
+                src = f" — {ref['source']}" if ref.get("source") else ""
+                out.append(f"- {ref.get('name', '')}{cid}{src}")
+            out.append("")
+        out += [tr("## Límites y procedencia", "## Limits and provenance"), "", str(nb.get("limits") or ""), ""]
+        return "\n".join(out)
+
+
+def render_turn_pdf(nb: dict[str, Any]) -> bytes | None:
+    """Render a chat turn notebook as a deterministic PDF via ReportLab, or None if unavailable."""
+    with using(nb.get("lang", "es")):
+        try:
+            from reportlab.lib import colors
+            from reportlab.lib.pagesizes import A4
+            from reportlab.lib.styles import ParagraphStyle
+            from reportlab.lib.units import mm
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.ttfonts import TTFont
+            from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+            from xml.sax.saxutils import escape
+        except ImportError:
+            return None
+
+        regular, bold, unicode_ok = "Helvetica", "Helvetica-Bold", False
+        for normal_path, bold_path in _FONT_CANDIDATES:
+            if Path(normal_path).is_file() and Path(bold_path).is_file():
+                try:
+                    pdfmetrics.registerFont(TTFont("MolChatSans", normal_path))
+                    pdfmetrics.registerFont(TTFont("MolChatSans-Bold", bold_path))
+                    regular, bold, unicode_ok = "MolChatSans", "MolChatSans-Bold", True
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+
+        def text(value: Any) -> str:
+            shown = "" if value is None else str(value)
+            if not unicode_ok:
+                for char, replacement in _TRANSLIT.items():
+                    shown = shown.replace(char, replacement)
+            return escape(shown)
+
+        body = ParagraphStyle("body", fontName=regular, fontSize=9.5, leading=13, spaceAfter=3)
+        small = ParagraphStyle("small", parent=body, fontSize=8, leading=10.5, spaceAfter=2)
+        h1 = ParagraphStyle("h1", parent=body, fontName=bold, fontSize=16, leading=20, spaceAfter=6)
+        h2 = ParagraphStyle("h2", parent=body, fontName=bold, fontSize=11.5, leading=15, spaceBefore=10, spaceAfter=4)
+        h3 = ParagraphStyle("h3", parent=body, fontName=bold, fontSize=10, leading=13, spaceBefore=6, spaceAfter=2)
+
+        title = tr("Cuaderno de análisis — MolChat", "Analysis notebook — MolChat")
+        story: list[Any] = [Paragraph(text(title), h1)]
+        meta_lines = [
+            tr("Fecha (UTC): ", "Timestamp (UTC): ") + str(nb.get("created_at") or _unrecorded()),
+            tr("Herramientas ejecutadas: ", "Tools executed: ") + str(len(nb.get("steps") or []))
+            + " · " + tr("Valores verificados: ", "Verified values: ") + str(nb.get("verified_count", 0))
+            + " · " + f"{nb.get('latency_ms', 0)} ms",
+        ]
+        story += [Paragraph(text(line), small) for line in meta_lines]
+
+        story.append(Paragraph(text(tr("Consulta", "Request")), h2))
+        for para in str(nb.get("prompt") or _unrecorded()).splitlines():
+            if para.strip():
+                story.append(Paragraph(text(para.strip()), body))
+
+        story.append(Paragraph(text(tr("Respuesta verificada", "Verified answer")), h2))
+        for raw_line in str(nb.get("answer") or _unrecorded()).splitlines():
+            line = raw_line.strip()
+            if not line:
+                story.append(Spacer(1, 3))
+                continue
+            if line.startswith("### "):
+                story.append(Paragraph(text(line[4:].strip()), h3))
+            elif line.startswith("## "):
+                story.append(Paragraph(text(line[3:].strip()), h3))
+            elif line.startswith("# "):
+                story.append(Paragraph(text(line[2:].strip()), h3))
+            else:
+                # Strip markdown emphasis markers cleanly for readable plain PDF text
+                cleaned = line.replace("**", "").replace("__", "").replace("`", "")
+                story.append(Paragraph(text(cleaned), body))
+
+        steps = nb.get("steps") or []
+        if steps:
+            story.append(Paragraph(text(tr("Pasos ejecutados", "Executed steps")), h2))
+            head = ["#", tr("Herramienta", "Tool"), tr("Detalle", "Detail"), tr("Estado", "Status"), tr("Tiempo", "Time")]
+            data = [[Paragraph(text(h), ParagraphStyle("th", parent=small, fontName=bold)) for h in head]]
+            for idx, step in enumerate(steps, 1):
+                dur = f"{step['duration_ms']} ms" if isinstance(step.get("duration_ms"), (int, float)) else "—"
+                data.append([
+                    Paragraph(text(idx), small),
+                    Paragraph(text(step.get("tool", "")), small),
+                    Paragraph(text(step.get("detail") or "—"), small),
+                    Paragraph(text(step.get("status", "")), small),
+                    Paragraph(text(dur), small),
+                ])
+            table = Table(data, colWidths=[8 * mm, 42 * mm, 76 * mm, 24 * mm, 20 * mm], repeatRows=1)
+            table.setStyle(TableStyle([
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#999999")),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E8EEF4")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ]))
+            story.append(table)
+
+        evidence = nb.get("evidence") or []
+        if evidence:
+            story.append(Paragraph(text(tr("Evidencia registrada", "Recorded evidence")), h2))
+            for ev in evidence:
+                label = f"{ev.get('tool', '')} — {ev.get('label', '')}" if ev.get("label") else str(ev.get("tool", ""))
+                story.append(Paragraph(text(label), h3))
+                summary_parts = [f"{tr('Clase', 'Class')}: {ev.get('epistemic_class') or '—'}",
+                                 f"{tr('Fuente', 'Source')}: {ev.get('source') or 'MolDesign'}"]
+                story.append(Paragraph(text(" · ".join(summary_parts)), small))
+                for k, v in (ev.get("values") or {}).items():
+                    story.append(Paragraph(text(f"• {k}: {v}"), small))
+                if ev.get("error"):
+                    story.append(Paragraph(text(f"• {tr('Aviso', 'Note')}: {ev['error']}"), small))
+
+        refs = nb.get("references") or []
+        if refs:
+            story.append(Paragraph(text(tr("Referencias externas", "External references")), h2))
+            for ref in refs:
+                cid = f" (PubChem CID {ref['cid']})" if ref.get("cid") else ""
+                story.append(Paragraph(text(f"• {ref.get('name', '')}{cid} {ref.get('source', '')}".strip()), small))
+
+        story += [
+            Paragraph(text(tr("Límites y procedencia", "Limits and provenance")), h2),
+            Paragraph(text(nb.get("limits") or ""), small),
+        ]
+
+        buffer = io.BytesIO()
+        document = SimpleDocTemplate(
+            buffer, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
+            topMargin=16 * mm, bottomMargin=16 * mm, title=title, author="MolChat", invariant=1,
+        )
+        document.build(story)
+        return buffer.getvalue()

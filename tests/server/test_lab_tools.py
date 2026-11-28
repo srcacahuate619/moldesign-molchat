@@ -753,3 +753,44 @@ async def test_live_activity_sse_events_and_result_steps(tmp_path, monkeypatch):
         assert res["steps"][0]["tool"] == "check_receptor_readiness"
         assert res["steps"][0]["status"] == "ok"
         assert isinstance(res["steps"][0].get("duration_ms"), int)
+
+
+@pytest.mark.asyncio
+async def test_turn_notebook_markdown_and_pdf_export_and_auth(tmp_path, monkeypatch):
+    async with LabChatHarness(tmp_path, monkeypatch) as h:
+        res = await h.say(
+            "Audita 8T69 y lista evaluaciones",
+            script=[
+                call("check_receptor_readiness", {"pdb_id": "8T69"}, "nb-1"),
+                call("list_evaluations", {"target_pdb_id": "8T69"}, "nb-2"),
+            ],
+            final="8T69 está verificado con rho 0.39 y Tetrabenazina obtuvo -8.4 kcal/mol.",
+        )
+        nb = res.get("notebook")
+        assert isinstance(nb, dict) and isinstance(nb.get("id"), str)
+        assert "cuaderno.md" in nb["files"]
+
+        md_resp = await h.client.get(f"/v1/notebooks/{nb['id']}/files/cuaderno.md", headers=h.headers)
+        assert md_resp.status_code == 200
+        assert md_resp.headers.get("cache-control") == "no-store"
+        md_text = md_resp.text
+        assert "Cuaderno de análisis — MolChat" in md_text
+        assert "Audita 8T69 y lista evaluaciones" in md_text
+        assert "check_receptor_readiness" in md_text
+        assert "8T69 está verificado" in md_text
+
+        if "cuaderno.pdf" in nb["files"]:
+            pdf_resp = await h.client.get(f"/v1/notebooks/{nb['id']}/files/cuaderno.pdf", headers=h.headers)
+            assert pdf_resp.status_code == 200
+            assert pdf_resp.headers.get("content-type", "").startswith("application/pdf")
+            assert pdf_resp.content.startswith(b"%PDF-")
+
+        # Unknown file or unknown notebook -> 404
+        missing = await h.client.get(f"/v1/notebooks/{nb['id']}/files/other.txt", headers=h.headers)
+        assert missing.status_code == 404
+        missing_nb = await h.client.get("/v1/notebooks/nonexistent/files/cuaderno.md", headers=h.headers)
+        assert missing_nb.status_code == 404
+
+        # Unauthenticated -> 401
+        unauth = await h.client.get(f"/v1/notebooks/{nb['id']}/files/cuaderno.md")
+        assert unauth.status_code == 401

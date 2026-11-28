@@ -1398,6 +1398,15 @@ input, textarea { max-width: 100%; }
 .activity-summary-dot.is-ok { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok-border); }
 .activity-summary-dot.is-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
 
+.turn-notebook-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .iteration-timeline li[data-state="running"] .timeline-mark,
   .activity-pulse,

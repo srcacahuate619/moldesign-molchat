@@ -43,6 +43,11 @@ export interface ActivityStep {
   duration_ms?: number;
 }
 
+export interface TurnNotebookRef {
+  id: string;
+  files: string[];
+}
+
 export interface TurnResult {
   text: string;
   intent: string;
@@ -56,6 +61,7 @@ export interface TurnResult {
   action_proposals?: ActionProposal[];
   workflow_proposals?: unknown;
   steps?: ActivityStep[];
+  notebook?: TurnNotebookRef;
 }
 
 /** An iteration the model proposed: one approval runs the whole plan. `digest` binds the click to exactly this plan. */
@@ -318,6 +324,14 @@ export const api = {
   /** A file the finished plan produced (notebook, ZIP), as a Blob: the session travels in the header, never in a URL. */
   workflowFile: async (t: string, id: string, name: string): Promise<Blob> => {
     const response = await fetch(`/v1/workflows/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`, {
+      headers: { Authorization: `Bearer ${t}` },
+    });
+    if (!response.ok) throw new ApiError(response.status, `HTTP ${response.status}`);
+    return response.blob();
+  },
+  /** A chat-turn analysis notebook (PDF or Markdown), as a Blob. */
+  turnNotebookFile: async (t: string, id: string, name: string): Promise<Blob> => {
+    const response = await fetch(`/v1/notebooks/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`, {
       headers: { Authorization: `Bearer ${t}` },
     });
     if (!response.ok) throw new ApiError(response.status, `HTTP ${response.status}`);
