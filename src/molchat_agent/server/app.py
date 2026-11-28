@@ -1254,7 +1254,8 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
     evaluation_result_data: dict[str, Any] | None = None
     editor_check_result: dict[str, Any] | None = None
     trace_id = uuid.uuid4().hex
-    trace: list[dict[str, str]] = []
+    trace: list[dict[str, Any]] = []
+    step_started: dict[str, float] = {}
     trace_error = False
     trace_finished = False
 
@@ -1263,28 +1264,78 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         if not trace:
             return
         try:
-            state.memory.save_harness_job(trace_id, owner, conv_id, status, trace)
+            # Persist string-only fields for SQLite job history compatibility
+            persisted = [
+                {k: str(v) for k, v in step.items() if k in ("id", "tool", "status", "detail") and v is not None}
+                for step in trace
+            ]
+            state.memory.save_harness_job(trace_id, owner, conv_id, status, persisted)
             trace_error = False
         except PersistenciaFallida:
             trace_error = True
 
+    def _format_step_detail(tool_name: str, args: dict[str, Any]) -> str:
+        parts: list[str] = []
+        if tool_name == "validate_analog_candidates" and isinstance(args.get("candidates"), list):
+            parts.append(f"{len(args['candidates'])} candidatos")
+        elif tool_name == "propose_batch_screening" and isinstance(args.get("molecules"), list):
+            parts.append(f"{len(args['molecules'])} moléculas")
+        elif tool_name == "propose_selectivity_panel" and isinstance(args.get("anti_targets"), list) and args["anti_targets"]:
+            parts.append(", ".join(str(x) for x in args["anti_targets"][:4]))
+        for key in (
+            "pdb_id", "target_pdb_id", "case_name", "query", "name", "cid",
+            "task_id", "molecule_id", "batch_id", "job_id", "scene", "format",
+            "page", "section", "availability",
+        ):
+            val = args.get(key)
+            if isinstance(val, str) and val.strip():
+                short = val.strip()
+                if key in ("task_id", "molecule_id", "batch_id", "job_id") and len(short) > 14:
+                    short = f"{short[:8]}…"
+                else:
+                    short = short[:80]
+                parts.append(f"{key}: {short}")
+            elif key in ("cid", "page") and type(val) is int:
+                parts.append(f"{key}: {val}")
+        return " · ".join(parts[:3])
+
     def observe_tool(phase: str, value: str, call_id: str, args: dict[str, Any] | None) -> None:
+        if phase == "llm_start":
+            try:
+                step_idx = int(value)
+            except ValueError:
+                step_idx = 1
+            events.put_nowait({"type": "activity", "phase": "thinking", "step": step_idx})
+            return
         if phase == "start":
             if value == "suggest_next_actions":
                 return  # UI recommendations are not product jobs.
+            step_started[call_id] = time.monotonic()
             trace.append({"id": call_id, "tool": value, "status": "running"})
+            events.put_nowait({"type": "activity", "phase": "tool_start", "id": call_id, "tool": value})
         elif phase == "arguments" and args:
             for step in reversed(trace):
                 if step["id"] == call_id:
-                    details = [f"{key}: {str(args[key])[:120]}" for key in ("case_name", "pdb_id", "target_pdb_id", "cid", "name", "query", "page", "section", "availability", "task_id", "molecule_id", "batch_id", "job_id", "scene", "format")
-                               if isinstance(args.get(key), str) or (key == "cid" and type(args.get(key)) is int)]
-                    if details:
-                        step["detail"] = " · ".join(details)
+                    detail = _format_step_detail(str(step.get("tool") or ""), args)
+                    if detail:
+                        step["detail"] = detail
+                        events.put_nowait({"type": "activity", "phase": "tool_args", "id": call_id, "detail": detail})
                     break
         else:
+            t0 = step_started.pop(call_id, None)
+            duration_ms = int((time.monotonic() - t0) * 1000) if t0 is not None else None
             for step in reversed(trace):
                 if step["id"] == call_id:
                     step["status"] = value
+                    if duration_ms is not None:
+                        step["duration_ms"] = duration_ms
+                    events.put_nowait({
+                        "type": "activity",
+                        "phase": "tool_end",
+                        "id": call_id,
+                        "status": value,
+                        **({"duration_ms": duration_ms} if duration_ms is not None else {}),
+                    })
                     break
         save_trace("running")
 
@@ -1948,8 +1999,11 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                 yield next_event.result()
                 next_event = asyncio.create_task(events.get())
             if task in done:
+                while not events.empty():
+                    yield events.get_nowait()
                 break
         result = task.result()
+        yield {"type": "activity", "phase": "verifying"}
         answer = result.text
         if evaluation_result_data:
             # A model may otherwise report an accepted task as a finished calculation.
@@ -2122,6 +2176,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                "references": displayed_refs, "comparison_cids": comparison_cids, "suggested_actions": suggested_actions,
                "action_proposals": [proposal_view(item) for item in new_proposals],
                "workflow_proposals": [item.view() for item in new_workflows], "used_llm": True, "verified_values": sorted(verified),
+               "steps": [dict(step) for step in trace],
                "latency_ms": int((time.monotonic() - started) * 1000)}}
     except (ProviderError, ProviderDisabled, ValueError, RuntimeError) as exc:
         save_trace("failed")

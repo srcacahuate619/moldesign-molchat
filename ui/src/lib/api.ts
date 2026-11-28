@@ -35,6 +35,14 @@ export interface PubChemReference {
   properties_available?: boolean;
 }
 
+export interface ActivityStep {
+  id: string;
+  tool: string;
+  status: string;
+  detail?: string;
+  duration_ms?: number;
+}
+
 export interface TurnResult {
   text: string;
   intent: string;
@@ -47,6 +55,7 @@ export interface TurnResult {
   suggested_actions?: SuggestedAction[];
   action_proposals?: ActionProposal[];
   workflow_proposals?: unknown;
+  steps?: ActivityStep[];
 }
 
 /** An iteration the model proposed: one approval runs the whole plan. `digest` binds the click to exactly this plan. */

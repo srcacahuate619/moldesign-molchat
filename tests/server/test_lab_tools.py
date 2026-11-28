@@ -728,3 +728,28 @@ async def test_hyphenless_uuid_and_sha256_ic95_identifier_preservation(tmp_path,
             final="ChEMBL desautorizado; sin valores IC50 o EC50 disponibles.",
         )
         assert "[dato no verificado]" not in res_denied["text"]
+
+
+@pytest.mark.asyncio
+async def test_live_activity_sse_events_and_result_steps(tmp_path, monkeypatch):
+    async with LabChatHarness(tmp_path, monkeypatch) as h:
+        h.script = [call("check_receptor_readiness", {"pdb_id": "8T69"}, "act-1")]
+        h.final = "8T69 está verificado y listo."
+        resp = await h.client.post("/v1/chat", headers=h.headers, json={"text": "Audita 8T69"})
+        assert resp.status_code == 200
+        evs = events(resp)
+        activity_phases = [e.get("phase") for e in evs if e.get("type") == "activity"]
+        assert "thinking" in activity_phases
+        assert "tool_start" in activity_phases
+        assert "tool_args" in activity_phases
+        assert "tool_end" in activity_phases
+        assert "verifying" in activity_phases
+
+        tool_args_ev = next(e for e in evs if e.get("type") == "activity" and e.get("phase") == "tool_args")
+        assert "8T69" in tool_args_ev["detail"]
+
+        res = next(e["result"] for e in evs if e.get("type") == "result")
+        assert len(res["steps"]) == 1
+        assert res["steps"][0]["tool"] == "check_receptor_readiness"
+        assert res["steps"][0]["status"] == "ok"
+        assert isinstance(res["steps"][0].get("duration_ms"), int)

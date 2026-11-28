@@ -4,6 +4,7 @@ import {
   api,
   openChatStream,
   type ActionProposal,
+  type ActivityStep,
   type Evidence,
   type PubChemReference,
   type SuggestedAction,
@@ -13,6 +14,7 @@ import {
 import type { StringKey } from "../lib/i18n";
 import ActionProposalCard, { validProposals } from "./ActionProposalCard";
 import IterationCard, { validWorkflows } from "./IterationCard";
+import { ActivitySummary, LiveActivityCard, toolLabel } from "./LiveActivity";
 import { reportStatus } from "../lib/hostStatus";
 import EvidenceBlock from "./EvidenceBlock";
 import MessageText from "./MessageText";
@@ -39,6 +41,9 @@ interface Message {
   proposals?: ActionProposal[];
   /** Live only, like proposals: an iteration waits for its one approval in the sidecar's memory. */
   workflows?: WorkflowProposal[];
+  /** Tool trace for the completed turn (collapsible summary). */
+  steps?: ActivityStep[];
+  latencyMs?: number;
 }
 
 const ACTIVE_CONVERSATION = "molchat.activeConversation";
@@ -94,6 +99,8 @@ export default function Chat({
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<string | null>(null);
+  const [activitySteps, setActivitySteps] = useState<ActivityStep[]>([]);
+  const [activityStartedAt, setActivityStartedAt] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
   const [lastText, setLastText] = useState<string | null>(null);
   const [pendingVoice, setPendingVoice] = useState<string | null>(null);
@@ -196,7 +203,7 @@ export default function Chat({
     } else if (messages.length > 0) {
       setBehind(true);
     }
-  }, [messages, streaming]);
+  }, [messages, streaming, activitySteps]);
   useEffect(() => {
     fitBox();
   }, [input, fitBox]);
@@ -222,10 +229,13 @@ export default function Chat({
         setMessages((prev) => [...prev, { role: "user", content: trimmed, evidence: [], meta: "" }]);
       }
       setInput("");
+      setActivitySteps([]);
+      setActivityStartedAt(Date.now());
       setStatus(t("chat.thinking"));
       const finish = (updater: (prev: Message[]) => Message[]) => {
         setMessages(updater);
         setStatus(null);
+        setActivitySteps([]);
       };
       aborter.current = openChatStream(
         token,
@@ -238,6 +248,47 @@ export default function Chat({
             rememberConversation(id);
           } else if (kind === "intent") {
             setStatus(t("chat.streaming"));
+          } else if (kind === "activity") {
+            const phase = event["phase"] as string;
+            if (phase === "thinking") {
+              const stepNum = typeof event["step"] === "number" ? event["step"] : 1;
+              setStatus(stepNum > 1 ? t("chat.synthesizing") : t("chat.thinking"));
+            } else if (phase === "tool_start") {
+              const callId = typeof event["id"] === "string" ? event["id"] : "";
+              const tool = typeof event["tool"] === "string" ? event["tool"] : "";
+              if (callId && tool) {
+                setStatus(`${toolLabel(tool, t)}…`);
+                setActivitySteps((prev) =>
+                  prev.some((s) => s.id === callId)
+                    ? prev
+                    : [...prev, { id: callId, tool, status: "running" }],
+                );
+              }
+            } else if (phase === "tool_args") {
+              const callId = typeof event["id"] === "string" ? event["id"] : "";
+              const detail = typeof event["detail"] === "string" ? event["detail"] : "";
+              if (callId && detail) {
+                setActivitySteps((prev) =>
+                  prev.map((s) => (s.id === callId ? { ...s, detail } : s)),
+                );
+              }
+            } else if (phase === "tool_end") {
+              const callId = typeof event["id"] === "string" ? event["id"] : "";
+              const stepStatus = typeof event["status"] === "string" ? event["status"] : "ok";
+              const durationMs =
+                typeof event["duration_ms"] === "number" ? event["duration_ms"] : undefined;
+              if (callId) {
+                setActivitySteps((prev) =>
+                  prev.map((s) =>
+                    s.id === callId
+                      ? { ...s, status: stepStatus, ...(durationMs !== undefined ? { duration_ms: durationMs } : {}) }
+                      : s,
+                  ),
+                );
+              }
+            } else if (phase === "verifying") {
+              setStatus(t("chat.verifying"));
+            }
           } else if (kind === "case_create") {
             const id = event["request_id"];
             const name = event["name"];
@@ -324,6 +375,8 @@ export default function Chat({
                 proposals: validProposals(result.action_proposals),
                 workflows: validWorkflows(result.workflow_proposals),
                 selectable: (result.references?.length ?? 0) > 1,
+                steps: Array.isArray(result.steps) ? result.steps : undefined,
+                latencyMs: typeof result.latency_ms === "number" ? result.latency_ms : undefined,
               },
             ]);
           } else if (kind === "error") {
@@ -333,6 +386,7 @@ export default function Chat({
         },
         (err) => {
           setStatus(null);
+          setActivitySteps([]);
           if (err instanceof ApiError && err.status === 401) onSessionInvalid();
           else setError(err.message || t("error.generic"));
         },
@@ -352,6 +406,7 @@ export default function Chat({
     aborter.current?.();
     aborter.current = null;
     setStatus(null);
+    setActivitySteps([]);
   }, []);
 
   const saveWorkflowAsPlan = useCallback(
@@ -459,6 +514,9 @@ export default function Chat({
                   <span>{message.role === "user" ? t("chat.you") : t("chat.molchat")}</span>
                   {message.meta && <span className="muted">{message.meta}</span>}
                 </p>
+                {message.role === "assistant" && message.steps && message.steps.length > 0 && (
+                  <ActivitySummary steps={message.steps} latencyMs={message.latencyMs} t={t} />
+                )}
                 {message.evidence.length > 0 ? (
                   <>
                     <details>
@@ -620,12 +678,13 @@ export default function Chat({
             );
           })}
           {streaming && (
-            <li className="muted" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>{status}</span>
-              <button type="button" className="btn-sm btn-ghost" onClick={stop}>
-                {t("chat.stop")}
-              </button>
-            </li>
+            <LiveActivityCard
+              headline={status ?? t("chat.thinking")}
+              steps={activitySteps}
+              startedAt={activityStartedAt}
+              onStop={stop}
+              t={t}
+            />
           )}
           {behind && (
             <li className="jump-to-latest-row">

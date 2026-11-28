@@ -108,7 +108,9 @@ async def run_tool_loop(provider: Any, messages: list[dict[str, Any]],
     seen_ids = {call["id"] for entry in transcript if entry.get("role") == "assistant"
                 for call in entry.get("tool_calls", [])
                 if isinstance(call, dict) and isinstance(call.get("id"), str)}
-    for _ in range(max_steps):
+    for step_num in range(1, max_steps + 1):
+        if observe:
+            observe("llm_start", str(step_num), f"llm-{step_num}", None)
         message = await provider.chat_with_tools(transcript, [tool.schema() for tool in tools])
         if not isinstance(message, dict) or message.get("role") not in (None, "assistant"):
             raise ProviderError("El modelo devolvió un mensaje no válido.")
