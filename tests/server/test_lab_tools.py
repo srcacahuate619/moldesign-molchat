@@ -251,8 +251,8 @@ class StubLabBackend:
         if method == "GET" and path == "/pro/anti-targets":
             return httpx.Response(200, json={
                 "anti_targets": [
-                    {"id": "hERG", "pdb_id": "5VA1", "name": "hERG potassium channel"},
-                    {"id": "CYP3A4", "pdb_id": "1TQN", "name": "Cytochrome P450 3A4"},
+                    {"id": "hERG", "pdb_id": "5VA1", "name": "hERG potassium channel", "por_defecto": True, "source": "default"},
+                    {"id": "CYP3A4", "pdb_id": "1TQN", "name": "Cytochrome P450 3A4", "disponible": True, "source": "bowes2012"},
                 ],
             })
         if method == "POST" and path == f"/pro/selectivity/{MOLECULE}":
@@ -813,3 +813,110 @@ async def test_turn_notebook_markdown_and_pdf_export_and_auth(tmp_path, monkeypa
         # Unauthenticated -> 401
         unauth = await h.client.get(f"/v1/notebooks/{nb['id']}/files/cuaderno.md")
         assert unauth.status_code == 401
+
+        # Persisted on-demand notebook & auto-derived conversation summary survive conversation reload
+        list_resp = await h.client.get("/v1/conversations", headers=h.headers)
+        assert list_resp.status_code == 200
+        listed = next(c for c in list_resp.json() if c["id"] == h.conv)
+        assert listed["summary"] == "Audita 8T69 y lista evaluaciones"
+
+        conv_resp = await h.client.get(f"/v1/conversations/{h.conv}", headers=h.headers)
+        assert conv_resp.status_code == 200
+        assistant_msg = conv_resp.json()["messages"][-1]
+        conv_nb = assistant_msg.get("notebook")
+        assert isinstance(conv_nb, dict) and conv_nb["id"] == f"conv:{h.conv}:1"
+
+        persisted_md = await h.client.get(f"/v1/notebooks/{conv_nb['id']}/files/cuaderno.md", headers=h.headers)
+        assert persisted_md.status_code == 200
+        assert "Audita 8T69 y lista evaluaciones" in persisted_md.text
+        assert "check_receptor_readiness" in persisted_md.text
+
+        if "cuaderno.pdf" in conv_nb["files"]:
+            persisted_pdf = await h.client.get(f"/v1/notebooks/{conv_nb['id']}/files/cuaderno.pdf", headers=h.headers)
+            assert persisted_pdf.status_code == 200
+            assert persisted_pdf.content.startswith(b"%PDF-")
+
+        bad_idx = await h.client.get(f"/v1/notebooks/conv:{h.conv}:99/files/cuaderno.md", headers=h.headers)
+        assert bad_idx.status_code == 404
+        unauth_conv = await h.client.get(f"/v1/notebooks/{conv_nb['id']}/files/cuaderno.md")
+        assert unauth_conv.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_false_redaction_regression_guards(tmp_path, monkeypatch):
+    """Ensure IC95, Ertl 2000, IUPAC locants, receptor calibration, anti-target counts, and UUID tails survive."""
+    async with LabChatHarness(tmp_path, monkeypatch) as h:
+        res_anti = await h.say(
+            "Lista anti-targets",
+            script=[call("list_anti_targets", {}, "at-1")],
+            final="Devolvió 2 seleccionables (1 default y 1 bowes2012; total 2) con IC50/EC50 de referencia.",
+        )
+        assert "[dato no verificado]" not in res_anti["text"]
+
+        res_ready = await h.say(
+            "Audita 8T69",
+            script=[call("check_receptor_readiness", {"pdb_id": "8T69", "smiles": "CCO"}, "cr-1")],
+            final="Controles que pasan (1): IC 95 % [0.216; 0.5404], ρ = 0.3918.",
+        )
+        assert "[dato no verificado]" not in res_ready["text"]
+
+        res_plif = await h.say(
+            "PLIF pose 1",
+            script=[call("inspect_interactions", {"task_id": TASK, "pose_rank": 1}, "plif-1")],
+            final=f"Molécula `{MOLECULE[:8]}…{MOLECULE[-5:]}` con distancia 2.91 Å y índices 1,2.",
+        )
+        assert "[dato no verificado]" not in res_plif["text"]
+
+        res_analog = await h.say(
+            "Valida fluorado vs aspirina",
+            script=[call("validate_analog_candidates", {
+                "parent_smiles": "CC(=O)Oc1ccccc1C(=O)O",
+                "candidates": [{"name": "fluorado", "smiles": "CC(=O)Oc1ccc(F)cc1C(=O)O"}],
+            }, "va-1")],
+            final="Caída de TPSA en 0.0 unidades y MW +17.99.",
+        )
+        assert "[dato no verificado]" not in res_analog["text"]
+
+        # Two compute_properties calls allow exact property delta (26.3) and reject wrong arithmetic (+11.50)
+        res_delta_ok = await h.say(
+            "Compara propiedades de aspirina e ibuprofeno en MolDesign",
+            script=[
+                call("compute_properties", {"name": "aspirina"}, "cp-1"),
+                call("compute_properties", {"name": "ibuprofeno"}, "cp-2"),
+            ],
+            final="Aspirina TPSA 63.6 vs Ibuprofeno TPSA 37.3 (diferencia 26.3 unidades).",
+        )
+        assert "[dato no verificado]" not in res_delta_ok["text"]
+
+        res_delta_bad = await h.say(
+            "Compara TPSA aspirina e ibuprofeno",
+            script=[
+                call("compute_properties", {"name": "aspirina"}, "cp-3"),
+                call("compute_properties", {"name": "ibuprofeno"}, "cp-4"),
+            ],
+            final="Diferencia calculada errónea: 11.50 unidades.",
+        )
+        assert "[dato no verificado]" in res_delta_bad["text"]
+
+        # Arbitrary-length sha256 truncation (7-char and 14-char) and anti-target max_per_panel (10)
+        res_sha_limit = await h.say(
+            "Lista anti-dianas y dime cuántas caben en un panel de selectividad para 8T69",
+            script=[
+                call("get_run_receipt", {"task_id": TASK}, "gr-1"),
+                call("list_anti_targets", {}, "at-2"),
+            ],
+            final="Receptor sha256 8fc027c… y 8fc027ca000000…. Puedes elegir hasta 10 anti-dianas.",
+        )
+        assert h.tool_results[1]["max_per_panel"] == 10
+        assert "[dato no verificado]" not in res_sha_limit["text"]
+
+        res_iter_bounds = await h.say(
+            "¿Qué pasa si quiero proponer una iteración de 15 moléculas?",
+            script=[],
+            final=(
+                "El límite de propose_iteration es de 1 a 12 moléculas (mínimo 1, máximo 12), "
+                "umbral entre -30 y 0 kcal/mol y tiempos 30 a 1800 s (presupuesto 60 a 7200 s). "
+                "Con 15 no cabe en una tarjeta."
+            ),
+        )
+        assert "[dato no verificado]" not in res_iter_bounds["text"]

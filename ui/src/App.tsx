@@ -175,7 +175,8 @@ export default function App() {
         </nav>
       </header>
 
-      {tab === "chat" && (
+      {/* Keep Chat mounted across tab switches so live streams, messages, notebooks, and proposals never vanish */}
+      <div className="tab-pane" hidden={tab !== "chat"}>
         <Chat
           token={token}
           lang={locale}
@@ -184,7 +185,7 @@ export default function App() {
           queuedPrompt={queuedPrompt}
           onSessionInvalid={sessionInvalid}
         />
-      )}
+      </div>
       {tab === "plans" && (
         <Plans
           token={token}

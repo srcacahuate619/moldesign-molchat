@@ -94,6 +94,11 @@ const TOOL_LABELS: Record<string, StringKey> = {
   chembl_lookup: "history.tool.chembl_lookup",
   pdb_lookup: "history.tool.pdb_lookup",
   check_runtime_resources: "history.tool.check_runtime_resources",
+  compare_poses: "history.tool.compare_poses",
+  explain_evaluation: "history.tool.explain_evaluation",
+  propose_iteration: "history.tool.propose_iteration",
+  save_to_moldex: "history.tool.save_to_moldex",
+  request_molcy_video: "history.tool.request_molcy_video",
 };
 
 type StepChunk =
@@ -461,7 +466,7 @@ export default function Jobs({
       )[st] ?? "jobs.unknown",
     );
 
-  const totalChats = conversations.length;
+  const totalChats = conversations.filter((c) => c.message_count > 0).length;
   const totalRuns = harnessJobs.length + ids.length;
   const isEmpty = totalChats === 0 && totalRuns === 0;
 
@@ -524,6 +529,8 @@ export default function Jobs({
       {/* Unified Conversation cards (with attached tool traces when present) */}
       {conversations.map((conv) => {
         const linked = jobsByConv.get(conv.id) ?? [];
+        if (conv.message_count === 0 && linked.length === 0) return null;
+        if (filter === "chats" && conv.message_count === 0) return null;
         if (!showChats && linked.length === 0) return null;
         const primaryJob = linked[0];
         const title =
@@ -589,7 +596,7 @@ export default function Jobs({
                 )}
 
                 <div style={{ display: "inline-flex", gap: 6 }}>
-                  {onOpenConversation && (
+                  {onOpenConversation && conv.message_count > 0 && (
                     <button
                       type="button"
                       className="btn-sm btn-accent-soft"

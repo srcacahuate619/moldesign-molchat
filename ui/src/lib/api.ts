@@ -288,6 +288,7 @@ export const api = {
         suggested_actions?: SuggestedAction[];
         steps?: ActivityStep[];
         latency_ms?: number;
+        notebook?: TurnNotebookRef;
       }[];
       pending_references?: PubChemReference[];
     }>,

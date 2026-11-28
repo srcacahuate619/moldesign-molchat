@@ -52,4 +52,32 @@ describe("LiveActivity", () => {
     expect(screen.getByText("Auditar receptor")).toBeInTheDocument();
     expect(screen.getByText("4 candidatos")).toBeInTheDocument();
   });
+
+  it("allows collapsing and expanding the live activity card while streaming", () => {
+    render(
+      <ol>
+        <LiveActivityCard
+          headline="Analizando…"
+          startedAt={Date.now() - 500}
+          onStop={() => {}}
+          t={t}
+          steps={[
+            { id: "c1", tool: "compare_poses", status: "running", detail: "poses 1 y 2" },
+          ]}
+        />
+      </ol>,
+    );
+
+    const toggle = screen.getByRole("button", { name: /Analizando/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Comparar poses")).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Comparar poses")).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Comparar poses")).toBeInTheDocument();
+  });
 });

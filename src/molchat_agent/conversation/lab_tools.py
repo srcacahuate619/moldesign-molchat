@@ -395,7 +395,7 @@ def inspect_interactions_tool(bridge: MolDesignBridge) -> Tool:
         "properties": {
             "molecule_id": {"type": "string", "maxLength": 64},
             "task_id": {"type": "string", "maxLength": 128},
-            "pose_rank": {"type": "integer", "minimum": 1, "maximum": 20},
+            "pose_rank": {"type": "integer", "minimum": 1, "maximum": 100},
         },
         "required": [],
         "additionalProperties": False,
@@ -404,7 +404,7 @@ def inspect_interactions_tool(bridge: MolDesignBridge) -> Tool:
         "inspect_interactions",
         "Solo lectura. Analiza las interacciones reales ligando-receptor (PLIF: puentes de hidrógeno, contactos hidrofóbicos, "
         "π-stacking, puentes salinos, catión-π y halógenos) con residuos y distancias exactas en Å para una evaluación terminada "
-        "(pasa molecule_id o task_id, y opcionalmente pose_rank=1..20).",
+        "(pasa molecule_id o task_id, y opcionalmente pose_rank).",
         schema,
         run,
     )
@@ -478,6 +478,8 @@ def check_receptor_readiness_tool(bridge: MolDesignBridge) -> Tool:
                     })
             blocking = sum(1 for c in filtered_controls if c.get("state") == "bloquea")
             warning = sum(1 for c in filtered_controls if c.get("state") == "advertencia")
+            not_eval = sum(1 for c in filtered_controls if c.get("state") == "no_evaluado")
+            passed = sum(1 for c in filtered_controls if c.get("state") in {"ok", "pasa", "pass"})
             derived_status = "bloquea" if blocking else ("advertencia" if warning else "pasa")
             result["preflight"] = {
                 "overall_status": (
@@ -486,9 +488,11 @@ def check_receptor_readiness_tool(bridge: MolDesignBridge) -> Tool:
                     or preflight.get("verdict")
                     or derived_status
                 ),
+                "passed_count": passed,
                 "blocking_count": blocking,
                 "warning_count": warning,
-                "not_evaluated_count": sum(1 for c in filtered_controls if c.get("state") == "no_evaluado"),
+                "not_evaluated_count": not_eval,
+                "total_controls": len(filtered_controls),
                 "controls": filtered_controls[:25],
             }
             receptor_meta = preflight.get("receptor")

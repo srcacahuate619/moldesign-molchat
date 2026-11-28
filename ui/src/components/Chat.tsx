@@ -58,6 +58,25 @@ function rememberConversation(id: string | null) {
   } catch {
     /* Storage may be disabled; chat remains usable. */
   }
+  try {
+    if (id) localStorage.setItem(ACTIVE_CONVERSATION, id);
+    else localStorage.removeItem(ACTIVE_CONVERSATION);
+  } catch {
+    /* Storage may be disabled; chat remains usable. */
+  }
+}
+function readRememberedConversation(): string | null {
+  try {
+    const id = sessionStorage.getItem(ACTIVE_CONVERSATION);
+    if (id) return id;
+  } catch {
+    /* fall through */
+  }
+  try {
+    return localStorage.getItem(ACTIVE_CONVERSATION);
+  } catch {
+    return null;
+  }
 }
 
 function extractSavedPlanFromWorkflow(proposal: WorkflowProposal) {
@@ -141,25 +160,34 @@ export default function Chat({
   const restored = useRef(false);
   const handledOpenSeq = useRef(0);
   const handledPromptSeq = useRef(0);
+  const selectSeq = useRef(0);
+  const [loadingConv, setLoadingConv] = useState(false);
   const streaming = status !== null;
 
   useEffect(() => () => aborter.current?.(), []);
 
   const select = useCallback(
     async (id: string) => {
+      const seq = ++selectSeq.current;
       aborter.current?.();
+      aborter.current = null;
       setStatus(null);
+      setActivitySteps([]);
       setError(null);
+      setLoadingConv(true);
       activeIdRef.current = id;
       rememberConversation(id);
       try {
         const detail = await api.getConversation(token, id);
+        if (seq !== selectSeq.current) return;
         const firstUser = detail.messages.find((m) => m.role === "user")?.content ?? "";
         setActiveSummary(firstUser.slice(0, 64));
         const lastAssistant = detail.messages.reduce(
           (found, m, index) => (m.role === "assistant" ? index : found),
           -1,
         );
+        following.current = true;
+        setBehind(false);
         setMessages(
           detail.messages.map((m, index) => ({
             role: m.role === "assistant" ? "assistant" : "user",
@@ -173,11 +201,24 @@ export default function Chat({
             selectable: index === lastAssistant && (detail.pending_references?.length ?? 0) > 1,
             steps: Array.isArray(m.steps) ? m.steps : undefined,
             latencyMs: typeof m.latency_ms === "number" ? m.latency_ms : undefined,
+            notebook:
+              m.notebook &&
+              typeof m.notebook.id === "string" &&
+              Array.isArray(m.notebook.files) &&
+              m.notebook.files.length > 0
+                ? m.notebook
+                : undefined,
           })),
         );
       } catch (err) {
+        if (seq !== selectSeq.current) return;
         if (err instanceof ApiError && err.status === 401) onSessionInvalid();
-        else setError(t("error.generic"));
+        else if (err instanceof ApiError && err.status === 404) {
+          activeIdRef.current = null;
+          rememberConversation(null);
+        } else setError(t("error.generic"));
+      } finally {
+        if (seq === selectSeq.current) setLoadingConv(false);
       }
     },
     [token, t, onSessionInvalid],
@@ -188,12 +229,8 @@ export default function Chat({
     if (restored.current) return;
     restored.current = true;
     if (openConversation || queuedPrompt) return;
-    try {
-      const id = sessionStorage.getItem(ACTIVE_CONVERSATION);
-      if (id) void select(id);
-    } catch {
-      /* No saved conversation is available. */
-    }
+    const id = readRememberedConversation();
+    if (id) void select(id);
   }, [select, openConversation, queuedPrompt]);
 
   // Open a conversation picked from the unified History tab
@@ -490,7 +527,7 @@ export default function Chat({
 
       <section className="chat-main">
         <ol className="messages" aria-live="polite" ref={list} onScroll={onListScroll}>
-          {messages.length === 0 && !streaming && (
+          {messages.length === 0 && !streaming && !loadingConv && (
             <li className="chat-empty">
               <span className="empty-icon">
                 <BotIcon size={24} />

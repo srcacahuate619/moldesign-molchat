@@ -301,6 +301,14 @@ input, textarea { max-width: 100%; }
   overflow: auto;
   min-height: 0;
 }
+.tab-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tab-pane[hidden] { display: none; }
 
 /* ── Chat ─────────────────────────────────────────────────────── */
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }

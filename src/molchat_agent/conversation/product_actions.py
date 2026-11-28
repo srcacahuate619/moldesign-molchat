@@ -840,12 +840,18 @@ def list_anti_targets_tool(bridge: MolDesignBridge) -> Tool:
                     if row.get(k) is not None
                 })
         returned = compact[:35]
+        by_source: dict[str, int] = {}
+        for row in returned:
+            src = str(row.get("source") or "other")
+            by_source[src] = by_source.get(src, 0) + 1
         return {
             "status": "ok",
             "source": "MolDesign GET /pro/anti-targets",
             "total": len(data["anti_targets"]),
+            "max_per_panel": 10,
             "selectable_count": len(compact),
             "returned_count": len(returned),
+            "counts_by_source": by_source,
             "anti_targets": returned,
         }
 

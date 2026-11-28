@@ -8,6 +8,7 @@ from molchat_agent.conversation.evidence import (
     context_literals,
     format_evidence,
     numbers_in,
+    numeric_leaves,
     redact_unverified,
     split_flow,
     verify_numbers,
@@ -90,7 +91,76 @@ def test_a_modified_structure_is_not_protected_by_context():
     assert issues and '[dato no verificado]' in redacted
 
 
+def test_comma_lists_iupac_locants_and_assay_tokens_are_verified_cleanly():
+    # Comma-separated ring atom indices (6,7,8) and IUPAC locants (9,10-dimetoxi) must not become floats 6.7 / 9.1
+    text = (
+        "Anillo: índices 6,7,8; IUPAC [(2R,3R,11bR)-9,10-dimetoxi-3-(2-metilpropil)-hexahidro]; "
+        "no hay datos Ki/IC50/EC50; TPSA (Ertl 2000) y IC 95 % [0,216; 0,5404]; "
+        "pose mínima −9,48 kcal/mol."
+    )
+    verified = {2.0, 3.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 95.0, 0.216, 0.5404, -9.48}
+    redacted, issues = redact_unverified(text, verified)
+    assert issues == []
+    assert redacted == text
+
+    # Real fabricated number right next to protected IC50 is STILL redacted!
+    bad = "IC50 medida = 42.5 nM para [(2R,3R)-2-metil]."
+    redacted_bad, issues_bad = redact_unverified(bad, {2.0, 3.0})
+    assert issues_bad and "IC50 medida = [dato no verificado] nM" in redacted_bad
+
+
 def test_prompts_are_versioned_and_static():
     assert PROMPT_VERSION == "prompts/1"
     assert "NUNCA inventes" in CONCEPTUAL_SYSTEM_P1
     assert "{" not in CONCEPTUAL_SYSTEM_P1  # no format holes for user data
+
+
+def test_numeric_leaves_splits_pubchem_iupac_locants():
+    payload = {
+        "IUPACName": "[(2R,3R,11bR)-9,10-dimethoxy-3-(2-methylpropyl)-2,3,4,6,7,11b-hexahydro-1H-pyrido[2,1-a]isoquinolin-2-yl]",
+        "MolecularWeight": 418.6,
+    }
+    leaves = numeric_leaves(payload)
+    for expected_int in (2.0, 3.0, 9.0, 10.0, 1.0, 4.0, 6.0, 7.0, 11.0):
+        assert expected_int in leaves
+    assert 9.1 not in leaves
+    assert 4.6 not in leaves
+    assert 7.11 not in leaves
+    spanish_reply = (
+        "Peso molecular: 418.6. Nombre IUPAC: "
+        "[(2R,3R,11bR)-9,10-dimetoxi-3-(2-metilpropil)-2,3,4,6,7,11b-hexahidro-1H-pirido[2,1-a]isoquinolin-2-il]."
+    )
+    redacted, issues = redact_unverified(spanish_reply, leaves)
+    assert issues == [] and redacted == spanish_reply
+    bad_reply = spanish_reply + " LogP inventado: 5.42."
+    redacted_bad, issues_bad = redact_unverified(bad_reply, leaves)
+    assert issues_bad and "LogP inventado: [dato no verificado]." in redacted_bad
+
+
+def test_consecutive_table_row_indices_survive_while_isolated_or_column2_hallucinations_redact():
+    table = (
+        "| # | SMILES | Nota |\n"
+        "|---|---|---|\n"
+        "| 1 | CCO | Real |\n"
+        "| 2 | CCN | Real |\n"
+        "| 3 | CCC | Score -8.50 |\n"
+    )
+    redacted, issues = redact_unverified(table, set())
+    assert issues and "| 1 | CCO |" in redacted and "| 2 | CCN |" in redacted
+    assert "Score [dato no verificado]" in redacted
+
+    clean_table = (
+        "| # | SMILES |\n"
+        "| :---: | --- |\n"
+        "| 1 | CCO |\n"
+        "| 2 | CCN |\n"
+        "| 13 | CCC |\n"
+    )
+    # 13 breaks the consecutive 1,2 -> 13 sequence so 13 must STILL be checked against verified numbers!
+    redacted_break, issues_break = redact_unverified(clean_table, set())
+    assert "| 1 | CCO |" in redacted_break and "| 2 | CCN |" in redacted_break
+    assert "| [dato no verificado] | CCC |" in redacted_break and issues_break
+
+    isolated_row = "| # | SMILES |\n|---|---|\n| 42 | CCO |\n"
+    redacted_iso, issues_iso = redact_unverified(isolated_row, set())
+    assert issues_iso and "| [dato no verificado] | CCO |" in redacted_iso
