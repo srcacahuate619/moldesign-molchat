@@ -1869,12 +1869,6 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                     turn_exact.update(nums)
                     verified.update(nums)
                     _record_tool_context(result)
-                else:
-                    try:
-                        err_raw = json.dumps(result, ensure_ascii=False, allow_nan=False)[:8000]
-                        tool_id_literals.update(context_literals(err_raw))
-                    except (TypeError, ValueError):
-                        pass
                     evidence.append({
                         "tool": inner.name,
                         "label": str(label_fn(args, result) if label_fn else inner.name)[:80],
@@ -1883,6 +1877,12 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                         "values": values_fn(result) if values_fn else {},
                         "error": None,
                     })
+                else:
+                    try:
+                        err_raw = json.dumps(result, ensure_ascii=False, allow_nan=False)[:8000]
+                        tool_id_literals.update(context_literals(err_raw))
+                    except (TypeError, ValueError):
+                        pass
                 return result
             return Tool(inner.name, inner.description, inner.parameters, wrapped)
 

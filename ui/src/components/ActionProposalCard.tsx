@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, api, type ActionOutcome, type ActionProposal } from "../lib/api";
 import { postToHost } from "../lib/deeplinks";
+import { newNoticeId, notifyHost } from "../lib/hostNotify";
 import type { StringKey } from "../lib/i18n";
 import { reportStatus } from "../lib/hostStatus";
 
@@ -81,15 +82,20 @@ export default function ActionProposalCard({
       : null;
   const downloadArtifact = async () => {
     if (!downloadFile) return;
+    const safeName = downloadFile.replace(/[^A-Za-z0-9._ -]/g, "_").slice(0, 80) || "dossier.pdf";
+    const notice = newNoticeId();
+    notifyHost(notice, "started", safeName);
     try {
       const blob = await api.actionFile(token, proposal.id);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = downloadFile;
+      a.download = safeName;
       a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+      notifyHost(notice, "done", safeName);
     } catch {
+      notifyHost(notice, "failed", safeName);
       setProblem(t("action.unreachable"));
     }
   };

@@ -764,11 +764,20 @@ async def test_turn_notebook_markdown_and_pdf_export_and_auth(tmp_path, monkeypa
                 call("check_receptor_readiness", {"pdb_id": "8T69"}, "nb-1"),
                 call("list_evaluations", {"target_pdb_id": "8T69"}, "nb-2"),
             ],
-            final="8T69 está verificado con rho 0.39 y Tetrabenazina obtuvo -8.4 kcal/mol.",
+            final=(
+                "1) Auditoría y evaluaciones\n\n"
+                "8T69 está verificado con rho 0.39 y **Tetrabenazina** obtuvo `-8.4 kcal/mol`.\n\n"
+                "| Receptor | Molécula | Vina |\n"
+                "|---|---|---|\n"
+                "| 8T69 | Tetrabenazina | -8.4 |\n"
+            ),
         )
         nb = res.get("notebook")
         assert isinstance(nb, dict) and isinstance(nb.get("id"), str)
         assert "cuaderno.md" in nb["files"]
+        # Successful read tools must also populate evidence blocks (not only on error)
+        ev_tools = {ev["tool"] for ev in res.get("evidence", [])}
+        assert {"check_receptor_readiness", "list_evaluations"}.issubset(ev_tools)
 
         md_resp = await h.client.get(f"/v1/notebooks/{nb['id']}/files/cuaderno.md", headers=h.headers)
         assert md_resp.status_code == 200

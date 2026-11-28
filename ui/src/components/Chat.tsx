@@ -16,6 +16,7 @@ import type { StringKey } from "../lib/i18n";
 import ActionProposalCard, { validProposals } from "./ActionProposalCard";
 import IterationCard, { validWorkflows } from "./IterationCard";
 import { ActivitySummary, LiveActivityCard, toolLabel } from "./LiveActivity";
+import { newNoticeId, notifyHost } from "../lib/hostNotify";
 import { reportStatus } from "../lib/hostStatus";
 import EvidenceBlock from "./EvidenceBlock";
 import MessageText from "./MessageText";
@@ -107,6 +108,7 @@ export default function Chat({
   const [error, setError] = useState<string | null>(null);
   const [lastText, setLastText] = useState<string | null>(null);
   const [pendingVoice, setPendingVoice] = useState<string | null>(null);
+  const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
   const aborter = useRef<(() => void) | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
   const following = useRef(true);
@@ -431,15 +433,25 @@ export default function Chat({
 
   const downloadTurnNotebook = useCallback(
     async (notebookId: string, name: string) => {
+      const saveAs = t(`iteration.file.${name}` as StringKey) || name;
+      const safeName = saveAs.replace(/[^A-Za-z0-9._ -]/g, "_").slice(0, 80) || name;
+      const notice = newNoticeId();
+      // Exclusive to MolDesign host (notifyHost is a no-op in public standalone mode)
+      notifyHost(notice, "started", safeName);
       try {
         const blob = await api.turnNotebookFile(token, notebookId, name);
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = name;
+        link.download = safeName;
         link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+        notifyHost(notice, "done", safeName);
+        const key = `${notebookId}:${name}`;
+        setDownloadedKey(key);
+        window.setTimeout(() => setDownloadedKey((cur) => (cur === key ? null : cur)), 2500);
       } catch (err) {
+        notifyHost(notice, "failed", safeName);
         if (err instanceof ApiError && err.status === 401) onSessionInvalid();
         else setError(t("chat.notebookError"));
       }
@@ -693,7 +705,9 @@ export default function Chat({
                         className="btn-accent-soft btn-sm"
                         onClick={() => void downloadTurnNotebook(message.notebook!.id, "cuaderno.pdf")}
                       >
-                        {t("chat.notebookPdf")}
+                        {downloadedKey === `${message.notebook.id}:cuaderno.pdf`
+                          ? `✓ ${t("chat.notebookDownloaded")}`
+                          : t("chat.notebookPdf")}
                       </button>
                     )}
                     {message.notebook.files.includes("cuaderno.md") && (
@@ -702,7 +716,9 @@ export default function Chat({
                         className="btn-ghost btn-sm"
                         onClick={() => void downloadTurnNotebook(message.notebook!.id, "cuaderno.md")}
                       >
-                        {t("chat.notebookMd")}
+                        {downloadedKey === `${message.notebook.id}:cuaderno.md`
+                          ? `✓ ${t("chat.notebookDownloaded")}`
+                          : t("chat.notebookMd")}
                       </button>
                     )}
                   </div>
