@@ -384,7 +384,9 @@ class MemoryStore:
                     comparison_cids: list[int] | None = None,
                     suggested_actions: list[dict[str, Any]] | None = None,
                     verified_numbers: list[float] | None = None,
-                    pubchem_lookups: list[dict[str, Any]] | None = None) -> None:
+                    pubchem_lookups: list[dict[str, Any]] | None = None,
+                    steps: list[dict[str, Any]] | None = None,
+                    latency_ms: int | None = None) -> None:
         conv = self.get_conversation(conv_id, user_id)
         if conv is None:
             raise ConversationNotFound(conv_id)
@@ -403,6 +405,10 @@ class MemoryStore:
             conv.messages[-1]["comparison_cids"] = comparison_cids
         if suggested_actions is not None:
             conv.messages[-1]["suggested_actions"] = suggested_actions
+        if steps:
+            conv.messages[-1]["steps"] = steps
+        if isinstance(latency_ms, int) and latency_ms >= 0:
+            conv.messages[-1]["latency_ms"] = latency_ms
         with self._connect() as conn:
             conn.execute(
                 "UPDATE conversations SET messages = ?, updated_at = ? "

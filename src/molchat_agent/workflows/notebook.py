@@ -621,27 +621,43 @@ def render_turn_pdf(nb: dict[str, Any]) -> bytes | None:
                 except Exception:  # noqa: BLE001
                     continue
 
+        _PDF_SYMBOLS = {
+            "\ufe0f": "",
+            "\ufe0e": "",
+            "⚠": "[!]",
+            "❓": "[?]",
+            "✅": "[OK]",
+            "✔": "[OK]",
+            "❌": "[X]",
+            "⁺": "+",
+            "⁻": "-",
+        }
+
         def clean_text(value: Any) -> str:
             shown = "" if value is None else str(value)
+            for char, replacement in _PDF_SYMBOLS.items():
+                shown = shown.replace(char, replacement)
             if not unicode_ok:
                 for char, replacement in _TRANSLIT.items():
                     shown = shown.replace(char, replacement)
             return escape(shown)
 
         def rich_text(value: Any) -> str:
-            """Convert inline markdown (**bold**, `code`) to safe ReportLab XML after escaping."""
+            """Convert inline markdown (**bold**, *italic*, `code`) to safe ReportLab XML after escaping."""
             escaped = clean_text(value)
-            # Inline code first so asterisks inside code aren't treated as bold
+            # Replace inline code first, then bold/italic across the result so **`code`** works cleanly
             parts = _re.split(r"(`[^`]+`)", escaped)
             out_parts: list[str] = []
             for part in parts:
                 if len(part) >= 2 and part.startswith("`") and part.endswith("`"):
                     out_parts.append(f'<font name="Courier" size="8" color="#334155">{part[1:-1]}</font>')
                 else:
-                    part = _re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", part)
-                    part = _re.sub(r"__([^_]+)__", r"<b>\1</b>", part)
                     out_parts.append(part)
-            return "".join(out_parts)
+            joined = "".join(out_parts)
+            joined = _re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", joined)
+            joined = _re.sub(r"__([^_]+)__", r"<b>\1</b>", joined)
+            joined = _re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<i>\1</i>", joined)
+            return joined
 
         ink = colors.HexColor("#0F172A")
         muted = colors.HexColor("#475569")
@@ -657,13 +673,20 @@ def render_turn_pdf(nb: dict[str, Any]) -> bytes | None:
         bullet_style = ParagraphStyle("bullet", parent=body, leftIndent=12, firstLineIndent=-8, spaceAfter=2.5)
         callout_style = ParagraphStyle("callout", parent=body, fontSize=8.8, leading=12.4, textColor=colors.HexColor("#1E293B"), spaceAfter=2)
         small = ParagraphStyle("small", parent=body, fontSize=8, leading=10.8, textColor=muted, spaceAfter=2)
-        cell_style = ParagraphStyle("cell", fontName=regular, fontSize=7.4, leading=9.8, textColor=ink, wordWrap="CJK")
+        cell_style = ParagraphStyle("cell", fontName=regular, fontSize=7.4, leading=9.8, textColor=ink)
+        cell_break = ParagraphStyle("cell_break", parent=cell_style, wordWrap="CJK")
         cell_bold = ParagraphStyle("cell_bold", parent=cell_style, fontName=bold, textColor=colors.white)
         h1 = ParagraphStyle("h1", parent=body, fontName=bold, fontSize=16.5, leading=21, textColor=ink, spaceAfter=2)
         h2 = ParagraphStyle("h2", parent=body, fontName=bold, fontSize=11.5, leading=15, textColor=accent,
                             spaceBefore=11, spaceAfter=4, keepWithNext=True)
         h3 = ParagraphStyle("h3", parent=body, fontName=bold, fontSize=10, leading=13.5, textColor=ink,
                             spaceBefore=8, spaceAfter=3, keepWithNext=True)
+
+        def cell_para(val: Any, normal_st: ParagraphStyle, break_st: ParagraphStyle, *, is_rich: bool = False) -> Paragraph:
+            raw_str = "" if val is None else str(val)
+            has_long_token = any(len(tok) >= 22 for tok in raw_str.split())
+            st = break_st if has_long_token else normal_st
+            return Paragraph(rich_text(raw_str) if is_rich else clean_text(raw_str), st)
 
         def is_table_row(line: str) -> bool:
             s = line.strip()
@@ -695,10 +718,11 @@ def render_turn_pdf(nb: dict[str, Any]) -> bytes | None:
             col_widths = [page_w * (w / total_w) for w in weights]
             # Adjust font size slightly for very wide tables (e.g. 10-12 columns like RDKit validation)
             t_cell = cell_style if ncols <= 7 else ParagraphStyle("cell_narrow", parent=cell_style, fontSize=6.4, leading=8.4)
+            t_break = cell_break if ncols <= 7 else ParagraphStyle("cell_narrow_break", parent=t_cell, wordWrap="CJK")
             t_head = cell_bold if ncols <= 7 else ParagraphStyle("head_narrow", parent=cell_bold, fontSize=6.4, leading=8.4)
             data = [[Paragraph(rich_text(c), t_head) for c in norm[0]]]
             for r in norm[1:]:
-                data.append([Paragraph(rich_text(c), t_cell) for c in r])
+                data.append([cell_para(c, t_cell, t_break, is_rich=True) for c in r])
             tbl = Table(data, colWidths=col_widths, repeatRows=1)
             style_cmds: list[Any] = [
                 ("BACKGROUND", (0, 0), (-1, 0), header_bg),
@@ -774,7 +798,9 @@ def render_turn_pdf(nb: dict[str, Any]) -> bytes | None:
                 if tbl is not None:
                     story += [Spacer(1, 3), tbl, Spacer(1, 5)]
                 continue
-            if line.startswith("### "):
+            if line in ("---", "***", "___"):
+                story.append(HRFlowable(width="100%", thickness=0.5, color=border_col, spaceBefore=5, spaceAfter=5))
+            elif line.startswith("### "):
                 story.append(Paragraph(rich_text(line[4:].strip()), h3))
             elif line.startswith("## "):
                 story.append(Paragraph(rich_text(line[3:].strip()), h3))
@@ -801,13 +827,13 @@ def render_turn_pdf(nb: dict[str, Any]) -> bytes | None:
             for s_idx, step in enumerate(steps, 1):
                 dur = f"{step['duration_ms']} ms" if isinstance(step.get("duration_ms"), (int, float)) else "—"
                 data.append([
-                    Paragraph(clean_text(s_idx), cell_style),
-                    Paragraph(clean_text(step.get("tool", "")), cell_style),
-                    Paragraph(clean_text(step.get("detail") or "—"), cell_style),
-                    Paragraph(clean_text(step.get("status", "")), cell_style),
-                    Paragraph(clean_text(dur), cell_style),
+                    cell_para(s_idx, cell_style, cell_break),
+                    cell_para(step.get("tool", ""), cell_style, cell_break),
+                    cell_para(step.get("detail") or "—", cell_style, cell_break),
+                    cell_para(step.get("status", ""), cell_style, cell_break),
+                    cell_para(dur, cell_style, cell_break),
                 ])
-            step_tbl = Table(data, colWidths=[8 * mm, 46 * mm, 78 * mm, 24 * mm, 22 * mm], repeatRows=1)
+            step_tbl = Table(data, colWidths=[8 * mm, 44 * mm, 74 * mm, 30 * mm, 22 * mm], repeatRows=1)
             step_style: list[Any] = [
                 ("BACKGROUND", (0, 0), (-1, 0), header_bg),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -836,10 +862,10 @@ def render_turn_pdf(nb: dict[str, Any]) -> bytes | None:
                 if ev.get("error"):
                     vals.append(f"{tr('Aviso', 'Note')}: {ev['error']}")
                 ev_data.append([
-                    Paragraph(clean_text(tool_lbl), cell_style),
-                    Paragraph(clean_text(ev.get("epistemic_class") or "—"), cell_style),
-                    Paragraph(clean_text(ev.get("source") or "MolDesign"), cell_style),
-                    Paragraph(clean_text(" · ".join(vals) if vals else "—"), cell_style),
+                    cell_para(tool_lbl, cell_style, cell_break),
+                    cell_para(ev.get("epistemic_class") or "—", cell_style, cell_break),
+                    cell_para(ev.get("source") or "MolDesign", cell_style, cell_break),
+                    cell_para(" · ".join(vals) if vals else "—", cell_style, cell_break),
                 ])
             ev_tbl = Table(ev_data, colWidths=[42 * mm, 24 * mm, 44 * mm, 68 * mm], repeatRows=1)
             ev_style: list[Any] = [

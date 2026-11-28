@@ -839,12 +839,14 @@ def list_anti_targets_tool(bridge: MolDesignBridge) -> Tool:
                     for k in ("pdb_id", "name", "category", "risk", "threshold_kcal", "source", "por_defecto", "disponible")
                     if row.get(k) is not None
                 })
+        returned = compact[:35]
         return {
             "status": "ok",
             "source": "MolDesign GET /pro/anti-targets",
             "total": len(data["anti_targets"]),
             "selectable_count": len(compact),
-            "anti_targets": compact[:35],
+            "returned_count": len(returned),
+            "anti_targets": returned,
         }
 
     schema = {"type": "object", "properties": {}, "required": [], "additionalProperties": False}

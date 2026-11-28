@@ -754,6 +754,16 @@ async def test_live_activity_sse_events_and_result_steps(tmp_path, monkeypatch):
         assert res["steps"][0]["status"] == "ok"
         assert isinstance(res["steps"][0].get("duration_ms"), int)
 
+        # Persisted steps & latency_ms survive reloading the conversation
+        conv_id = next(e["id"] for e in evs if e.get("type") == "conversation")
+        conv_resp = await h.client.get(f"/v1/conversations/{conv_id}", headers=h.headers)
+        assert conv_resp.status_code == 200
+        assistant_msg = conv_resp.json()["messages"][-1]
+        assert assistant_msg["role"] == "assistant"
+        assert len(assistant_msg["steps"]) == 1
+        assert assistant_msg["steps"][0]["tool"] == "check_receptor_readiness"
+        assert isinstance(assistant_msg.get("latency_ms"), int)
+
 
 @pytest.mark.asyncio
 async def test_turn_notebook_markdown_and_pdf_export_and_auth(tmp_path, monkeypatch):

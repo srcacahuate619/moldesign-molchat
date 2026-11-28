@@ -171,6 +171,8 @@ export default function Chat({
             comparisonCids: m.comparison_cids,
             suggestedActions: m.suggested_actions,
             selectable: index === lastAssistant && (detail.pending_references?.length ?? 0) > 1,
+            steps: Array.isArray(m.steps) ? m.steps : undefined,
+            latencyMs: typeof m.latency_ms === "number" ? m.latency_ms : undefined,
           })),
         );
       } catch (err) {

@@ -27,6 +27,11 @@ const TOOL_LABELS: Record<string, StringKey> = {
   check_runtime_resources: "history.tool.check_runtime_resources",
   chembl_lookup: "history.tool.chembl_lookup",
   pdb_lookup: "history.tool.pdb_lookup",
+  compare_poses: "history.tool.compare_poses",
+  explain_evaluation: "history.tool.explain_evaluation",
+  propose_iteration: "history.tool.propose_iteration",
+  save_to_moldex: "history.tool.save_to_moldex",
+  request_molcy_video: "history.tool.request_molcy_video",
 };
 
 const OK_STATUSES = new Set([
@@ -139,6 +144,7 @@ export function LiveActivityCard({
   t: (key: StringKey) => string;
 }) {
   const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - startedAt));
+  const [expanded, setExpanded] = useState(true);
 
   useEffect(() => {
     setElapsedMs(Math.max(0, Date.now() - startedAt));
@@ -151,10 +157,21 @@ export function LiveActivityCard({
   return (
     <li className="activity-card" aria-label={t("chat.activityLabel")}>
       <div className="activity-head">
-        <div className="activity-head-left">
+        <button
+          type="button"
+          className="activity-head-left activity-toggle"
+          onClick={() => setExpanded((open) => !open)}
+          aria-expanded={expanded}
+          disabled={steps.length === 0}
+        >
           <span className="activity-pulse" aria-hidden="true" />
           <span className="activity-headline">{headline}</span>
-        </div>
+          {steps.length > 0 && (
+            <span className="activity-chevron" aria-hidden="true">
+              {expanded ? "▾" : "▸"}
+            </span>
+          )}
+        </button>
         <div className="activity-head-right">
           <span className="activity-elapsed">{(elapsedMs / 1000).toFixed(1)}s</span>
           <button type="button" className="btn-sm btn-ghost" onClick={onStop}>
@@ -162,7 +179,7 @@ export function LiveActivityCard({
           </button>
         </div>
       </div>
-      {steps.length > 0 && <StepRows steps={steps} t={t} />}
+      {expanded && steps.length > 0 && <StepRows steps={steps} t={t} />}
     </li>
   );
 }

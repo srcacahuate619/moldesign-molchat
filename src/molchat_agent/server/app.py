@@ -2190,11 +2190,13 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         if len(refs) > 1:
             state.memory.set_harness_pending(conv_id, owner, {
                 "messages": result.messages, "provider_id": provider.id, "references": refs})
+        latency_ms = int((time.monotonic() - started) * 1000)
+        persisted_steps = [dict(step) for step in trace]
         state.memory.add_message(conv_id, owner, "user", text)
         state.memory.add_message(conv_id, owner, "assistant", answer, references=displayed_refs, evidence=evidence,
                                  comparison_cids=comparison_cids, suggested_actions=suggested_actions,
-                                 verified_numbers=sorted(turn_exact)[:2000], pubchem_lookups=turn_lookups[-MAX_KEPT_LOOKUPS:])
-        latency_ms = int((time.monotonic() - started) * 1000)
+                                 verified_numbers=sorted(turn_exact)[:2000], pubchem_lookups=turn_lookups[-MAX_KEPT_LOOKUPS:],
+                                 steps=persisted_steps or None, latency_ms=latency_ms)
         turn_notebook_ref: dict[str, Any] | None = None
         if trace and answer.strip():
             nb = build_turn_notebook(
@@ -2220,7 +2222,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                "references": displayed_refs, "comparison_cids": comparison_cids, "suggested_actions": suggested_actions,
                "action_proposals": [proposal_view(item) for item in new_proposals],
                "workflow_proposals": [item.view() for item in new_workflows], "used_llm": True, "verified_values": sorted(verified),
-               "steps": [dict(step) for step in trace],
+               "steps": persisted_steps,
                **({"notebook": turn_notebook_ref} if turn_notebook_ref else {}),
                "latency_ms": latency_ms}}
     except (ProviderError, ProviderDisabled, ValueError, RuntimeError) as exc:

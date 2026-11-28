@@ -1299,6 +1299,17 @@ input, textarea { max-width: 100%; }
   flex-direction: column;
   gap: 5px;
 }
+.activity-toggle {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.activity-toggle:disabled { cursor: default; }
+.activity-chevron { font-size: 11px; color: var(--muted); flex-shrink: 0; }
 .activity-step {
   display: flex;
   align-items: flex-start;
