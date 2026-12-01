@@ -20,7 +20,7 @@ Si tus clones son más nuevos, los pasos siguen valiendo salvo que una entrada m
 - **Windows 10 u 11, x64.** La aplicación de escritorio de MolDesign sólo funciona en Windows.
 - **Git**, **Python 3** para el script de preparación, **Node.js** en la versión del [`.nvmrc`](https://github.com/srcacahuate619/moldesign-app/blob/main/.nvmrc) de MolDesign (24.20 en la fecha de arriba) y **Rust** estable con los [requisitos de Tauri para Windows](https://tauri.app/start/prerequisites/): las herramientas de compilación de C++ y WebView2.
 - **Espacio en disco.** Sólo el runtime científico es una descarga de 2,2 GB. La caché de compilación de Rust y los módulos de Node ocupan varios GB más.
-- **Un modelo.** La demo usa Muse Spark Open (`meta-models/muse-spark-open-1026`) servido por Baseten, con tu propia clave de Baseten. El [catálogo de proveedores](../../src/molchat_agent/providers/catalogo.json) de MolChat lista las alternativas, incluidas la Meta Model API y servidores locales (llama-server, Ollama) que no necesitan clave.
+- **Un modelo.** La demo grabada usó Muse Spark Open (`meta-models/muse-spark-open-1026`) servido por Baseten. Esa entrada se retiró del catálogo después del evento; la revisión `01a6f13` todavía la tiene. El [catálogo de proveedores](../../src/molchat_agent/providers/catalogo.json) de MolChat lista las opciones actuales, incluidas la Meta Model API y servidores locales (llama-server, Ollama) que no necesitan clave.
 - **Opcional: una GPU** que pueda usar EEVEE de Blender, para los vídeos de Molcy. El docking, el cuaderno y el ZIP funcionan sin ella.
 
 ## 2. Descargar MolDesign y su runtime
@@ -57,7 +57,7 @@ El primer arranque compila en Rust el contenedor de escritorio y tarda varios mi
 ## 5. Conectar un modelo
 
 1. Abre **OPCIONES** en la barra superior y después **Modelos y motores** → **Proveedores de IA**.
-2. Elige **Baseten (Muse Spark Hackathon)**, u otro proveedor, y pulsa **Usar este proveedor**.
+2. Elige un proveedor y pulsa **Usar este proveedor**.
 3. Pega tu clave y pulsa **Guardar y autorizar envío a …**. MolDesign guarda la clave cifrada para tu cuenta. MolChat la recibe en cada respuesta y nunca la muestra.
 
 ## 6. Abrir MolChat y autorizar PubChem

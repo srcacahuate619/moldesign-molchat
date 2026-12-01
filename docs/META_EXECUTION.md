@@ -10,7 +10,7 @@ MolChat uses Muse Spark Open to choose structured tool calls and propose a scien
 | Hosted conversation | [`chat` / `_harness_turn`](../src/molchat_agent/server/app.py) | Construct the authorized context, available tools and final evidence-backed answer. |
 | Model/tool protocol | [`run_tool_loop`](../src/molchat_agent/conversation/tool_loop.py) | Call `provider.chat_with_tools`, validate tool names and arguments, execute allowed implementations, and return tool results to the model. |
 | HTTP inference | [`OpenAICompatibleProvider.chat_with_tools`](../src/molchat_agent/providers/openai_compatible.py) | POST the model identifier, messages and function schemas to `/chat/completions`; return the assistant message or a provider error. |
-| Destination | [`baseten-hackathon` catalogue entry](../src/molchat_agent/providers/catalogo.json) | `https://inference.baseten.co/v1`, model `meta-models/muse-spark-open-1026`. This is distinct from the separate Meta Model API entry. |
+| Destination | `baseten-hackathon` catalogue entry, retired after the event (present in revision `01a6f13`) | `https://inference.baseten.co/v1`, model `meta-models/muse-spark-open-1026`. This is distinct from the separate Meta Model API entry. |
 
 The measured live traces record the configured model, rather than inferring it from a product label. [`E01-r1.json`](../benchmarks/published/live/E01-r1.json) shows a genuine `compute_properties` call to MolDesign. [`H10-r1.json`](../benchmarks/published/live/H10-r1.json) shows PubChem resolution followed by a pending workflow proposal whose molecular identities are checked against returned SMILES.
 

@@ -18,7 +18,7 @@ If your checkouts are newer than this, the steps still apply unless a newer entr
 - **Windows 10 or 11, x64.** MolDesign's desktop app is Windows only.
 - **Git**, **Python 3** to run the setup script, **Node.js** at the version in MolDesign's [`.nvmrc`](https://github.com/srcacahuate619/moldesign-app/blob/main/.nvmrc) (24.20 on the date above), and **Rust** (stable) with the [Tauri prerequisites for Windows](https://tauri.app/start/prerequisites/): the C++ build tools and WebView2.
 - **Disk space.** The scientific runtime alone is a 2.2 GB download. The Rust build cache and the Node modules add several more GB.
-- **A model.** The demo uses Muse Spark Open (`meta-models/muse-spark-open-1026`) served by Baseten, with your own Baseten key. MolChat's [provider catalogue](../../src/molchat_agent/providers/catalogo.json) lists the alternatives, including the Meta Model API and local servers (llama-server, Ollama) that need no key.
+- **A model.** The recorded demo used Muse Spark Open (`meta-models/muse-spark-open-1026`) served by Baseten. That catalogue entry was retired after the event; revision `01a6f13` still has it. MolChat's [provider catalogue](../../src/molchat_agent/providers/catalogo.json) lists the current options, including the Meta Model API and local servers (llama-server, Ollama) that need no key.
 - **Optional: a GPU** that Blender's EEVEE can use, for Molcy videos. Docking, the notebook and the ZIP work without one.
 
 ## 2. Get MolDesign and its runtime
@@ -55,7 +55,7 @@ The first start compiles the desktop shell in Rust and takes several minutes; la
 ## 5. Connect a model
 
 1. Open **OPTIONS** in the top bar, then **Models and engines** → **AI providers**.
-2. Pick **Baseten (Muse Spark Hackathon)**, or another provider, and choose **Use this provider**.
+2. Pick a provider and choose **Use this provider**.
 3. Paste your API key and press **Save and authorize sending to …**. MolDesign stores the key encrypted for your account. MolChat receives it for each answer and never shows it.
 
 ## 6. Open MolChat and allow PubChem
