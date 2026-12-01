@@ -24,7 +24,7 @@ def _sin_escalones_recordados():
 
 @pytest.mark.parametrize("nombre", [
     "Qwen3.5-4B-Q4_K_M.gguf", "qwen2.5:1.5b", "llama-3.2-1b-instruct", "gemma-3-270m",
-    "C:\\modelos\\Qwen3-8B.gguf",
+    "modelos\\Qwen3-8B.gguf",
 ])
 def test_modelos_pequenos(nombre):
     assert es_modelo_pequeno(nombre)
@@ -39,7 +39,7 @@ def test_modelos_que_no_son_pequenos(nombre):
 
 
 def _proveedor_remoto(client, modelo="demo"):
-    return OpenAICompatibleProvider(api_key="k", base_url="https://api.ejemplo.test/v1",
+    return OpenAICompatibleProvider(api_key="test-key", base_url="https://api.ejemplo.test/v1",
                                     model=modelo, client=client)
 
 
@@ -107,7 +107,7 @@ async def test_anthropic_nunca_omite_el_campo():
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
         with pytest.raises(base.ProviderError, match="HTTP 400"):
-            await _chatear(ClaudeProvider(api_key="k", model="demo", client=client))
+            await _chatear(ClaudeProvider(api_key="test-key", model="demo", client=client))
     assert pedidos == list(base.ESCALERA_DE_SALIDA)
 
 
@@ -120,7 +120,7 @@ async def test_gemini_pide_el_escalon_alto():
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-        await _chatear(GeminiProvider(api_key="k", model="demo", client=client))
+        await _chatear(GeminiProvider(api_key="test-key", model="demo", client=client))
     assert visto["generationConfig"]["maxOutputTokens"] == 262_144
 
 
