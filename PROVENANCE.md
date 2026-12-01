@@ -1066,3 +1066,57 @@ MolDesign es por API HTTP, no por copia de código.
 - Transformación: selección y agregación de pytest, trazas sanitizadas del protocolo, medición de latencias, comprobaciones de contratos de tarea, tablas, gráficas y verificación de artefactos. Las pruebas originales conservan su oráculo; las simulaciones y las llamadas reales se publican por separado.
 - Licencia resultante: GPL-3.0-or-later
 - Tests: benchmarks/scenarios.json reutiliza tests/conversation, tests/workflows, tests/server y tests/adversarial; benchmarks/prompts.json define los contratos de las pruebas reales; benchmarks/verify_artifacts.py comprueba las entregas y sus hashes. tests/test_check_scripts.py cubre la procedencia sin Git y benchmarks/smoke_sidecar.py verifica el sidecar real en loopback sin guardar su sesión.
+
+### src/molchat_agent/conversation/lab_tools.py, tests/server/test_lab_tools.py
+
+- Origen: código nuevo en MolChat (2026-11-27) con herramientas de laboratorio de sólo lectura sobre el host.
+- Commit de MolDesign: N/A; MolChat usa el contrato HTTP del backend sin copiar su implementación.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: lista casos y evaluaciones, consulta recibo, contactos, preparación, SAR y recursos del equipo sin modificar datos.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/server/test_lab_tools.py
+
+### src/molchat_agent/conversation/analog_tools.py
+
+- Origen: código nuevo en MolChat (2026-11-27) para validar análogos propuestos con RDKit en la máquina.
+- Commit de MolDesign: N/A; MolChat usa el contrato HTTP del backend sin copiar su implementación.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: canoniza, describe y filtra con PAINS y Brenk; no predice actividad ni afinidad.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/server/test_lab_tools.py
+
+### src/molchat_agent/conversation/external_science.py, tests/conversation/test_external_science.py
+
+- Origen: código nuevo en MolChat (2026-11-27) para consultar ChEMBL y RCSB PDB con permiso por cuenta.
+- Commit de MolDesign: N/A; MolChat usa el contrato HTTP del backend sin copiar su implementación.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: no envía nada sin el permiso del host; declara cuánto revisó, qué omitió y cuándo el compuesto es aproximado.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/conversation/test_external_science.py, tests/server/test_lab_tools.py
+
+### tests/server/test_saved_plans.py
+
+- Origen: pruebas nuevas en MolChat (2026-11-27) de los planes guardados y reutilizables.
+- Commit de MolDesign: N/A; MolChat usa el contrato HTTP del backend sin copiar su implementación.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: guarda, lista y reutiliza planes por cuenta.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/server/test_saved_plans.py
+
+### tests/providers/test_limite_de_salida.py
+
+- Origen: pruebas nuevas en MolChat (2026-11-30) del límite de salida por proveedor.
+- Commit de MolDesign: N/A; MolChat usa el contrato HTTP del backend sin copiar su implementación.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: escalera en línea y tope de 8192 sólo en modelos locales pequeños.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/providers/test_limite_de_salida.py
+
+### scripts/resilience_100_live.py
+
+- Origen: código nuevo en MolChat (2026-11-28) para sondear el sidecar real con cien peticiones.
+- Commit de MolDesign: N/A; MolChat usa el contrato HTTP del backend sin copiar su implementación.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: envía las sondas a un sidecar en marcha y clasifica respuestas, abstenciones y fallos.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: ejecución manual; no forma parte de la suite.
