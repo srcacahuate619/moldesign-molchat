@@ -20,6 +20,7 @@ MENSAJES = {
     "sin_autorizacion": "Autoriza el envío a {host} en Ajustes > Proveedores.",
     "destino_distinto": "El destino de {nombre} no es el que MolDesign autorizó.",
     "sin_proveedor_activo": "No hay proveedor de IA activo: elígelo en Ajustes > Proveedores.",
+    "modo_offline": "Modo sin red: no se envió nada a {host}. Usa un modelo de este equipo.",
 }
 _GENERICO = "No se pudo obtener la credencial de {nombre}. Revísala en Ajustes > Proveedores."
 

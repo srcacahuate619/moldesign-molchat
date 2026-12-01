@@ -66,6 +66,13 @@ async def test_el_motivo_de_clave_y_destino_se_traduce():
     assert "no es el que MolDesign autorizó" in otro.block_reason("gemini")
 
 
+async def test_el_modo_sin_red_se_dice_con_sus_palabras():
+    registro = await registro_del_turno(_base(), PuenteFalso("openai", error=BridgeError(
+        "no", status_code=403, detail="modo_offline")))
+    motivo = registro.block_reason("openai")
+    assert "Modo sin red" in motivo and "api.openai.com" in motivo
+
+
 async def test_local_no_pide_credencial():
     puente = PuenteFalso("llama-server")
     registro = await registro_del_turno(_base(), puente)
