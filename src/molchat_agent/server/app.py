@@ -2078,7 +2078,8 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                 label_fn=lambda _a, r: str(r.get("chembl_id") or r.get("pref_name") or "ChEMBL"),
                 values_fn=lambda r: {
                     "ChEMBL": str(r.get("chembl_id") or ""),
-                    "actividades": str(r.get("activities_count", 0)),
+                    "actividades mostradas": str(r.get("activities_shown", 0)),
+                    "actividades coincidentes": str(r.get("activities_matched", 0)),
                 },
             ))
             rcsb = pdb_lookup_tool(action_bridge, client)

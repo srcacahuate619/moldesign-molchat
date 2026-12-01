@@ -259,7 +259,8 @@ def list_evaluations_tool(bridge: MolDesignBridge) -> Tool:
             "target_pdb_id": {"type": "string", "maxLength": 64},
             "name_contains": {"type": "string", "maxLength": 100},
             "smiles_contains": {"type": "string", "maxLength": 200},
-            "status": {"type": "string", "enum": ["evaluated", "failed", "pending", "running"]},
+            # Los estados de MoleculeStatus del backend; otro valor da HTTP 422.
+            "status": {"type": "string", "enum": ["pending", "validated", "docking", "evaluated", "failed"]},
             "sort_by": {
                 "type": "string",
                 "enum": ["created_at", "affinity_kcal", "molecular_weight", "log_p", "tpsa", "qed"],

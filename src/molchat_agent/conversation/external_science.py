@@ -30,9 +30,19 @@ RCSB_DATA_SERVICE = "rcsb-datos"
 RCSB_DATA_HOST = "data.rcsb.org"
 RCSB_DATA_BASE = "https://data.rcsb.org/rest/v1/core"
 
+_POLYMERS_SHOWN = 3
+_LIGANDS_SHOWN = 6
 _CHEMBL_ID_RE = re.compile(r"^CHEMBL\d{1,12}$", re.I)
 _PDB_ID_RE = re.compile(r"^[0-9][A-Za-z0-9]{3}$")
 _MAX_EXTERNAL_BYTES = 2_000_000
+#: Una sola página de ChEMBL, la mayor que admite. ChEMBL no deja filtrar las
+#: actividades por nombre de diana, así que se filtra aquí y se dice cuánto se miró.
+_CHEMBL_PAGE = 1000
+_CHEMBL_SHOWN = 12
+_CHEMBL_FIELDS = (
+    "target_pref_name,target_organism,standard_type,standard_relation,standard_value,"
+    "standard_units,assay_type,assay_chembl_id,document_chembl_id,pchembl_value"
+)
 
 
 async def _fetch_external_json(
@@ -86,6 +96,7 @@ def chembl_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
         mol_entry: dict[str, Any] | None = None
         chembl_id: str | None = None
 
+        matched_by = "chembl_id"
         if _CHEMBL_ID_RE.fullmatch(query):
             chembl_id = query.upper()
             code, data = await _fetch_external_json(client, f"{CHEMBL_BASE}/molecule/{chembl_id}.json")
@@ -108,10 +119,12 @@ def chembl_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
             if not molecules:
                 return {"status": "not_found", "query": query, "message": f"ChEMBL no devolvió compuestos para «{query}»."}
             q_low = query.casefold()
-            mol_entry = next(
+            exact = next(
                 (m for m in molecules if isinstance(m, dict) and str(m.get("pref_name") or "").casefold() == q_low),
-                molecules[0],
+                None,
             )
+            matched_by = "exact_name" if exact is not None else "first_search_result"
+            mol_entry = exact if exact is not None else molecules[0]
             if not isinstance(mol_entry, dict) or not isinstance(mol_entry.get("molecule_chembl_id"), str):
                 return {"status": "not_found", "query": query}
             chembl_id = mol_entry["molecule_chembl_id"]
@@ -123,12 +136,23 @@ def chembl_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
         act_params: dict[str, Any] = {
             "molecule_chembl_id": chembl_id,
             "standard_type__in": "Ki,IC50,EC50,Kd",
-            "limit": 25,
+            "limit": _CHEMBL_PAGE,
+            "only": _CHEMBL_FIELDS,
         }
         a_code, a_data = await _fetch_external_json(client, f"{CHEMBL_BASE}/activity.json", params=act_params)
-        raw_acts = a_data.get("activities") if (a_code == 200 and isinstance(a_data, dict) and isinstance(a_data.get("activities"), list)) else []
+        if not (a_code == 200 and isinstance(a_data, dict) and isinstance(a_data.get("activities"), list)):
+            # Sin respuesta no hay «cero actividades»: no se sabe.
+            return {
+                "status": "unavailable", "chembl_id": chembl_id,
+                "message": f"ChEMBL identificó {chembl_id} pero no entregó sus actividades; no se sabe si existen.",
+            }
+        raw_acts = a_data["activities"]
+        page_meta = a_data.get("page_meta") if isinstance(a_data.get("page_meta"), dict) else {}
+        total = page_meta.get("total_count") if isinstance(page_meta.get("total_count"), int) else None
+        search_complete = total is not None and total <= len(raw_acts)
 
         activities: list[dict[str, Any]] = []
+        matched = 0
         tf_low = target_filter.casefold()
         for act in raw_acts:
             if not isinstance(act, dict):
@@ -160,12 +184,25 @@ def chembl_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
                     row["pchembl_value"] = float(act["pchembl_value"])
                 except (TypeError, ValueError):
                     pass
-            activities.append(row)
-            if len(activities) >= 12:
-                break
+            matched += 1
+            if len(activities) < _CHEMBL_SHOWN:
+                activities.append(row)
+
+        warnings: list[str] = []
+        if matched_by == "first_search_result":
+            warnings.append(
+                f"Ningún compuesto de ChEMBL se llama exactamente «{query}»: estos datos son del primer "
+                f"resultado de la búsqueda ({mol_entry.get('pref_name') or chembl_id}). Confirma que es el compuesto.")
+        if not search_complete:
+            warnings.append(
+                f"Sólo se revisaron {len(raw_acts)} actividades"
+                + (f" de {total}" if total is not None else "")
+                + ": que no aparezca un dato no significa que ChEMBL no lo tenga.")
 
         return {
             "status": "ok",
+            "matched_by": matched_by,
+            "warnings": warnings,
             "source": f"ChEMBL (https://www.ebi.ac.uk/chembl/compound_report_card/{chembl_id}/)",
             "chembl_id": chembl_id,
             "pref_name": mol_entry.get("pref_name"),
@@ -174,7 +211,11 @@ def chembl_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
             "canonical_smiles": structures.get("canonical_smiles"),
             "molecular_weight": props.get("full_mwt"),
             "alogp": props.get("alogp"),
-            "activities_count": len(activities),
+            "activities_in_chembl": total,
+            "activities_reviewed": len(raw_acts),
+            "activities_matched": matched,
+            "activities_shown": len(activities),
+            "search_complete": search_complete,
             "target_filter": target_filter or None,
             "activities": activities,
             "note": (
@@ -243,7 +284,7 @@ def pdb_lookup_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
 
         polymers: list[dict[str, Any]] = []
         poly_ids = cids.get("polymer_entity_ids") if isinstance(cids.get("polymer_entity_ids"), list) else []
-        for eid in poly_ids[:3]:
+        for eid in poly_ids[:_POLYMERS_SHOWN]:
             p_code, p_data = await _fetch_external_json(
                 client, f"{RCSB_DATA_BASE}/polymer_entity/{quote(pdb_id)}/{quote(str(eid))}", timeout=8.0
             )
@@ -251,6 +292,7 @@ def pdb_lookup_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
                 continue
             p_desc = p_data.get("rcsb_polymer_entity") if isinstance(p_data.get("rcsb_polymer_entity"), dict) else {}
             p_cids = p_data.get("rcsb_polymer_entity_container_identifiers") if isinstance(p_data.get("rcsb_polymer_entity_container_identifiers"), dict) else {}
+            p_poly = p_data.get("entity_poly") if isinstance(p_data.get("entity_poly"), dict) else {}
             orgs = p_data.get("rcsb_entity_source_organism") if isinstance(p_data.get("rcsb_entity_source_organism"), list) else []
             org_names = [str(o.get("scientific_name")) for o in orgs if isinstance(o, dict) and o.get("scientific_name")]
             polymers.append({
@@ -258,13 +300,14 @@ def pdb_lookup_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
                 "description": str(p_desc.get("pdbx_description") or "")[:140],
                 "chains": p_cids.get("auth_asym_ids") or [],
                 "uniprot_ids": p_cids.get("uniprot_ids") or [],
-                "mutation_count": p_desc.get("pdbx_mutation") or 0,
+                "mutations": p_desc.get("pdbx_mutation"),
+                "mutation_count": p_poly.get("rcsb_mutation_count"),
                 "organisms": org_names[:2],
             })
 
         ligands: list[dict[str, Any]] = []
-        nonpoly_ids = cids.get("nonpolymer_entity_ids") if isinstance(cids.get("nonpolymer_entity_ids"), list) else []
-        for nid in nonpoly_ids[:6]:
+        nonpoly_ids = cids.get("non_polymer_entity_ids") if isinstance(cids.get("non_polymer_entity_ids"), list) else []
+        for nid in nonpoly_ids[:_LIGANDS_SHOWN]:
             n_code, n_data = await _fetch_external_json(
                 client, f"{RCSB_DATA_BASE}/nonpolymer_entity/{quote(pdb_id)}/{quote(str(nid))}", timeout=8.0
             )
@@ -291,6 +334,9 @@ def pdb_lookup_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
             "nonpolymer_entity_count": info.get("nonpolymer_entity_count"),
             "polymers": polymers,
             "co_crystallized_ligands": ligands,
+            # Lo que no se consultó o no contestó se declara: una lista corta no es la lista completa.
+            "polymers_omitted": len(poly_ids) - len(polymers),
+            "ligands_omitted": len(nonpoly_ids) - len(ligands),
             "note": "Metadatos del depósito en RCSB PDB; para preparar y auditar el receptor en MolDesign usa el catálogo o súbelo a Tus receptores.",
         }
 
