@@ -1112,6 +1112,15 @@ MolDesign es por API HTTP, no por copia de código.
 - Licencia resultante: GPL-3.0-or-later
 - Tests: tests/providers/test_limite_de_salida.py
 
+### tests/providers/test_espera_local.py
+
+- Origen: pruebas nuevas en MolChat (2026-11-30) de la espera de un proveedor local.
+- Commit de MolDesign: N/A; MolChat usa el contrato HTTP del backend sin copiar su implementación.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: espera larga para modelos locales y mensaje propio cuando se agota.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/providers/test_espera_local.py
+
 ### scripts/resilience_100_live.py
 
 - Origen: código nuevo en MolChat (2026-11-28) para sondear el sidecar real con cien peticiones.

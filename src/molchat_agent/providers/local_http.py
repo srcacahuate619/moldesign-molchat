@@ -21,6 +21,7 @@ from ..plan import Plan
 from .base import (
     CatalogEntry,
     ChatEvent,
+    ESPERA_LOCAL_S,
     LIMITE_MODELO_PEQUENO,
     HealthCheckResult,
     HealthStatus,
@@ -71,7 +72,8 @@ class LlamaServerProvider:
     def _http(self) -> httpx.AsyncClient:
         """Transport, created on first use (fast builds, no leaks)."""
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=120.0, trust_env=False)
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(ESPERA_LOCAL_S, connect=5.0), trust_env=False)
         return self._client
 
     def get_info(self) -> ProviderInfo:
@@ -213,7 +215,8 @@ class OllamaProvider:
     def _http(self) -> httpx.AsyncClient:
         """Transport, created on first use (fast builds, no leaks)."""
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=120.0, trust_env=False)
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(ESPERA_LOCAL_S, connect=5.0), trust_env=False)
         return self._client
 
     def get_info(self) -> ProviderInfo:

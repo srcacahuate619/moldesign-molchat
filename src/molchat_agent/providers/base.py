@@ -199,6 +199,10 @@ LIMITE_MODELO_PEQUENO = 8_192
 MILES_DE_MILLONES_PEQUENO = 8.0
 #: Lectura larga: una respuesta de decenas de miles de tokens no cabe en 60 s.
 ESPERA_REMOTA_S = 600.0
+#: Un modelo local en un equipo modesto tarda minutos sólo en leer el prompt con las herramientas.
+ESPERA_LOCAL_S = 900.0
+SIN_RESPUESTA_A_TIEMPO = ("El modelo no respondió dentro del tiempo de espera; "
+                          "uno más pequeño responde antes.")
 
 # El tamaño tal como lo escriben los nombres: «Qwen3.5-4B», «llama3.2:1b», «270m».
 # «8x7b» no cuenta: es una mezcla de expertos, no un modelo de 7B.

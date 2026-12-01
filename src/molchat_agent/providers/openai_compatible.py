@@ -23,7 +23,9 @@ from .base import (
     CatalogEntry,
     ChatEvent,
     HealthCheckResult,
+    ESPERA_LOCAL_S,
     ESPERA_REMOTA_S,
+    SIN_RESPUESTA_A_TIEMPO,
     HealthStatus,
     ProviderConfig,
     ProviderError,
@@ -97,7 +99,8 @@ class OpenAICompatibleProvider:
         """Transport, created on first use (fast builds, no leaks)."""
         if self._client is None:
             espera = (httpx.Timeout(ESPERA_REMOTA_S, connect=10.0)
-                      if self.locality == "remote" else 60.0)
+                      if self.locality == "remote"
+                      else httpx.Timeout(ESPERA_LOCAL_S, connect=5.0))
             self._client = httpx.AsyncClient(timeout=espera, trust_env=False)
         return self._client
 
@@ -277,5 +280,7 @@ class OpenAICompatibleProvider:
             if not isinstance(message, dict):
                 raise ProviderError("Respuesta del proveedor no válida.")
             return message
+        except httpx.ReadTimeout as exc:
+            raise ProviderError(SIN_RESPUESTA_A_TIEMPO) from exc
         except (httpx.RequestError, KeyError, IndexError, TypeError, ValueError) as exc:
             raise ProviderError("El proveedor no entregó una respuesta válida de herramientas.") from exc
