@@ -21,12 +21,15 @@ from ..plan import Plan
 from .base import (
     CatalogEntry,
     ChatEvent,
+    LIMITE_MODELO_PEQUENO,
     HealthCheckResult,
     HealthStatus,
     ProviderConfig,
     ProviderError,
     ProviderInfo,
     TurnContext,
+    con_limite,
+    limite_local,
     plan_from_content,
     read_only_catalog,
     readonly_plan_schema,
@@ -123,7 +126,7 @@ class LlamaServerProvider:
             # Bound generation: a plan is short JSON. Without a cap, a
             # thinking model on CPU spends the whole client timeout
             # reasoning instead of answering (seen live, Fase 1 closure).
-            "max_tokens": self.config.max_tokens,
+            "max_tokens": self.config.max_tokens or LIMITE_MODELO_PEQUENO,
             "messages": [
                 {"role": "system", "content": (
                     "Eres un planificador de química computacional. Propón SOLO una secuencia "
@@ -164,9 +167,9 @@ class LlamaServerProvider:
         try:
             response = await self._http.post(
                 f"{self.config.base_url}/chat/completions",
-                json={"model": self.config.model, "messages": messages,
-                      "temperature": self.config.temperature,
-                      "max_tokens": self.config.max_tokens})
+                json=con_limite({"model": self.config.model, "messages": messages,
+                                 "temperature": self.config.temperature},
+                                "max_tokens", limite_local(self.config)))
             if response.status_code >= 400:
                 raise ProviderError(
                     f"llama-server devolvió HTTP {response.status_code}.")
@@ -311,7 +314,7 @@ class OllamaProvider:
             "stream": False,
             "format": "json",
             "options": {"temperature": self.config.temperature,
-                        "num_predict": self.config.max_tokens},
+                        "num_predict": self.config.max_tokens or LIMITE_MODELO_PEQUENO},
         }
         try:
             response = await self._http.post(
@@ -334,8 +337,8 @@ class OllamaProvider:
                 f"{self.config.base_url}/api/chat",
                 json={"model": self.config.model, "messages": messages,
                       "stream": False,
-                      "options": {"temperature": self.config.temperature,
-                                  "num_predict": self.config.max_tokens}})
+                      "options": con_limite({"temperature": self.config.temperature},
+                                            "num_predict", limite_local(self.config))})
             if response.status_code != 200:
                 raise ProviderError(f"Ollama devolvió HTTP {response.status_code}.")
             content = response.json()["message"]["content"]

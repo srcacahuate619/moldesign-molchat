@@ -81,7 +81,7 @@ async def test_plan_parses_chat_completions_json():
     assert seen["response_format"]["type"] == "json_schema"
     # Generation is bounded: a plan is short JSON, and an unbounded thinking
     # model would spend the whole client timeout reasoning (Fase 1 live run).
-    assert seen["max_tokens"] == provider.config.max_tokens
+    assert seen["max_tokens"] == 8_192
 
 
 @pytest.mark.asyncio
