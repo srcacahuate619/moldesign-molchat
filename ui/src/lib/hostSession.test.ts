@@ -21,7 +21,10 @@ describe("host session handshake", () => {
   it("accepts the Tauri host origin without accepting lookalikes", () => {
     expect(isTrustedHostOrigin("http://tauri.localhost")).toBe(true);
     expect(isTrustedHostOrigin("https://tauri.localhost")).toBe(true);
+    expect(isTrustedHostOrigin("tauri://localhost")).toBe(true);
     expect(isTrustedHostOrigin("https://tauri.localhost.evil.example")).toBe(false);
+    expect(isTrustedHostOrigin("tauri://localhost.evil.example")).toBe(false);
+    expect(isTrustedHostOrigin("tauri://evil.example")).toBe(false);
   });
 
   it("validates the closed session shape", () => {
@@ -49,6 +52,31 @@ describe("host session handshake", () => {
     expect(isSessionMessage({ type: "molchat-host-session", token: "test-mh1.x.y", locale: "en", theme: "light" })).toBe(true);
     expect(isSessionMessage({ type: "molchat-host-session", token: "test-mh1.x.y", locale: "es", theme: "blue" })).toBe(false);
     expect(isSessionMessage({ type: "molchat-host-session", token: "test-mh1.x.y", theme: "dark", extra: true })).toBe(false);
+  });
+
+  it("accepts the host session from Linux/macOS WebKit origin tauri://localhost", () => {
+    const listeners: Array<(event: unknown) => void> = [];
+    const scope = {
+      addEventListener: (_t: string, l: (event: unknown) => void) => listeners.push(l),
+      removeEventListener: () => {},
+    };
+    const parent = { postMessage: vi.fn() };
+    const stranger = { postMessage: vi.fn() };
+    const onToken = vi.fn();
+    listenForSession(onToken, scope as unknown as Parameters<typeof listenForSession>[1], parent);
+    listeners.forEach(l => l({
+      origin: "tauri://localhost",
+      source: stranger,
+      data: { type: "molchat-host-session", token: "test-mh1.ajena.firma", locale: "es", theme: "dark" },
+    }));
+    expect(onToken).not.toHaveBeenCalled();
+    listeners.forEach(l => l({
+      origin: "tauri://localhost",
+      source: parent,
+      data: { type: "molchat-host-session", token: "test-mh1.linux.firma", locale: "es", theme: "dark" },
+    }));
+    expect(onToken).toHaveBeenCalledTimes(1);
+    expect(onToken).toHaveBeenCalledWith("test-mh1.linux.firma", "es", "dark");
   });
 
   it("passes the host theme with the session from the verified parent", () => {

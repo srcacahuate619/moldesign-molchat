@@ -39,10 +39,14 @@ export function isLoopbackOrigin(origin: string): boolean {
   }
 }
 
-/** Tauri's own origin in installed builds, plus loopback for development. */
+/** Tauri's own origin in installed builds (Windows WebView2 and Linux/macOS WebKit), plus loopback for development. */
 export function isTrustedHostOrigin(origin: string): boolean {
   if (isLoopbackOrigin(origin)) return true;
-  return origin === "http://tauri.localhost" || origin === "https://tauri.localhost";
+  return (
+    origin === "http://tauri.localhost" ||
+    origin === "https://tauri.localhost" ||
+    origin === "tauri://localhost"
+  );
 }
 
 export function isSessionMessage(
