@@ -123,7 +123,7 @@ describe("Chat error turn with idempotent retry", () => {
     fireEvent.change(screen.getByPlaceholderText(/pregunta/i), { target: { value: "consulta" } });
     fireEvent.click(screen.getByText("Enviar"));
     expect(await screen.findByText("Resumen breve.")).toBeVisible();
-    expect(screen.getByText("Explicación y respuesta completa").parentElement).not.toHaveAttribute("open");
+    expect(screen.getByText("Explicación y respuesta completa").parentElement).toHaveAttribute("open");
     expect(screen.queryByRole("button", { name: "Comparar con MolDesign" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Verificar dibujo" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Abrir en Ketcher" })).not.toBeInTheDocument();

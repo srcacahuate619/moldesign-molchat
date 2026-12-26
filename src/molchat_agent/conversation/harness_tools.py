@@ -26,7 +26,15 @@ def pubchem_tool(bridge: MolDesignBridge, client: httpx.AsyncClient) -> Tool:
         try:
             result = await search_compounds(args["name"], client=client, authorize=bridge.authorize_pubchem)
         except PermissionError:
-            return {"status": "permission_denied", "message": "PubChem está desautorizado o sin red."}
+            return {
+                "status": "permission_denied",
+                "message": "PubChem está desautorizado o sin red.",
+                "action_required": (
+                    "NO inventes ni escribas un SMILES de memoria para este compuesto. "
+                    "Pide al usuario autorizar PubChem en Ajustes → Fronteras de red y datos "
+                    "o pegar el SMILES explícito."
+                ),
+            }
         except (PubChemError, BridgeError):
             return {"status": "unavailable", "message": "No se pudo consultar PubChem o verificar el permiso."}
         return {"status": "ok" if result.matches else "not_found", "truncated": result.truncated,
@@ -309,10 +317,19 @@ def properties_tool(backend: ToolBackend) -> Tool:
                     verifier = f"SMILES canónico isomérico RDKit {rdBase.rdkitVersion}"
             except ImportError:
                 pass
-        return {"status": "ok", "name": name, "properties": record.props, "source": record.source,
-                "methods": record.methods, "variants": record.variants, "structure": {"input_smiles": smiles,
-                    "canonical_smiles": record.smiles, "identity": identity,
-                    "verifier": verifier, "warnings": record.warnings}}
+        payload: dict[str, Any] = {
+            "status": "ok", "name": name, "properties": record.props, "source": record.source,
+            "methods": record.methods, "variants": record.variants, "structure": {
+                "input_smiles": smiles,
+                "canonical_smiles": record.smiles, "identity": identity,
+                "verifier": verifier, "warnings": record.warnings,
+            },
+        }
+        if record.lipinski_thresholds is not None:
+            payload["lipinski_thresholds"] = record.lipinski_thresholds
+        if record.lipinski_pass is not None:
+            payload["lipinski_pass"] = record.lipinski_pass
+        return payload
 
     return Tool("compute_properties", "Calcula propiedades con MolDesign para un SMILES o un nombre "
                 "reconocido. Para comparar con PubChem usa exactamente su SMILES devuelto, no el nombre. "

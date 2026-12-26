@@ -292,16 +292,19 @@ function StepTimeline({
 export default function Jobs({
   token,
   t,
+  locale = "es",
   focusId,
   onOpenConversation,
   onSessionInvalid,
 }: {
   token: string;
   t: (key: StringKey) => string;
+  locale?: "es" | "en";
   focusId: string | null;
   onOpenConversation?: (conversationId: string) => void;
   onSessionInvalid: () => void;
 }) {
+  const dateLocale = locale === "en" ? "en-US" : "es-ES";
   const [ids, setIds] = useState<string[]>([]);
   const [views, setViews] = useState<Record<string, ExecutionView>>({});
   const [error, setError] = useState<string | null>(null);
@@ -526,119 +529,120 @@ export default function Jobs({
         </p>
       )}
 
-      {/* Unified Conversation cards (with attached tool traces when present) */}
-      {conversations.map((conv) => {
-        const linked = jobsByConv.get(conv.id) ?? [];
-        if (conv.message_count === 0 && linked.length === 0) return null;
-        if (filter === "chats" && conv.message_count === 0) return null;
-        if (!showChats && linked.length === 0) return null;
-        const primaryJob = linked[0];
-        const title =
-          conv.summary ||
-          (primaryJob ? inferJobTitle(primaryJob, conv.id.slice(0, 8)) : conv.id.slice(0, 8));
-        const traceOpen = primaryJob ? expandedCards.has(primaryJob.id) : false;
+      {/* Unified Conversation cards (with attached tool traces when in "all"; pure chats in "chats") */}
+      {showChats &&
+        conversations.map((conv) => {
+          const linked = jobsByConv.get(conv.id) ?? [];
+          if (conv.message_count === 0 && linked.length === 0) return null;
+          if (filter === "chats" && conv.message_count === 0) return null;
+          const primaryJob = showRuns ? linked[0] : undefined;
+          const totalLinkedSteps = linked.reduce((sum, item) => sum + item.steps.length, 0);
+          const title =
+            conv.summary ||
+            (primaryJob ? inferJobTitle(primaryJob, conv.id.slice(0, 8)) : conv.id.slice(0, 8));
+          const traceOpen = primaryJob ? expandedCards.has(primaryJob.id) : false;
 
-        return (
-          <article key={conv.id} className="job-card">
-            <div className="job-card-head">
-              <div className="job-card-top">
-                <div style={{ minWidth: 0 }}>
-                  <h3 className="job-title">{title}</h3>
-                  <div className="job-meta">
-                    <span>
-                      {conv.message_count} {t("history.messages")}
-                    </span>
-                    {primaryJob && (
-                      <>
-                        <span>·</span>
-                        <span>{t("jobs.agentFlow")}</span>
-                      </>
-                    )}
-                    {conv.updated_at > 0 && (
-                      <>
-                        <span>·</span>
-                        <span className="mono">
-                          {new Date(conv.updated_at * 1000).toLocaleString()}
-                        </span>
-                      </>
-                    )}
+          return (
+            <article key={conv.id} className="job-card">
+              <div className="job-card-head">
+                <div className="job-card-top">
+                  <div style={{ minWidth: 0 }}>
+                    <h3 className="job-title">{title}</h3>
+                    <div className="job-meta">
+                      <span>
+                        {conv.message_count} {t("history.messages")}
+                      </span>
+                      {primaryJob && (
+                        <>
+                          <span>·</span>
+                          <span>{t("jobs.agentFlow")}</span>
+                        </>
+                      )}
+                      {conv.updated_at > 0 && (
+                        <>
+                          <span>·</span>
+                          <span className="mono">
+                            {new Date(conv.updated_at * 1000).toLocaleString(dateLocale)}
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
+                  {primaryJob && (
+                    <span className={`pill ${stateTone(primaryJob.state)}`}>
+                      {stateLabel(primaryJob.state)}
+                    </span>
+                  )}
                 </div>
-                {primaryJob && (
-                  <span className={`pill ${stateTone(primaryJob.state)}`}>
-                    {stateLabel(primaryJob.state)}
-                  </span>
-                )}
-              </div>
 
-              <div className="job-actions">
-                {primaryJob ? (
-                  <button
-                    type="button"
-                    className="btn-sm btn-ghost btn-inline"
-                    aria-expanded={traceOpen}
-                    onClick={() => toggleCard(primaryJob.id)}
-                  >
-                    <span className="mono" style={{ color: "var(--accent)" }}>
-                      {primaryJob.steps.length} {t("history.steps")}
-                    </span>
-                    <span
-                      style={{
-                        display: "inline-flex",
-                        transform: traceOpen ? "rotate(180deg)" : "none",
-                      }}
-                    >
-                      <ChevronIcon />
-                    </span>
-                  </button>
-                ) : (
-                  <span />
-                )}
-
-                <div style={{ display: "inline-flex", gap: 6 }}>
-                  {onOpenConversation && conv.message_count > 0 && (
+                <div className="job-actions">
+                  {primaryJob ? (
                     <button
                       type="button"
-                      className="btn-sm btn-accent-soft"
-                      onClick={() => onOpenConversation(conv.id)}
+                      className="btn-sm btn-ghost btn-inline"
+                      aria-expanded={traceOpen}
+                      onClick={() => toggleCard(primaryJob.id)}
                     >
-                      {t("history.open")}
+                      <span className="mono" style={{ color: "var(--accent)" }}>
+                        {totalLinkedSteps} {t("history.steps")}
+                      </span>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          transform: traceOpen ? "rotate(180deg)" : "none",
+                        }}
+                      >
+                        <ChevronIcon />
+                      </span>
                     </button>
+                  ) : (
+                    <span />
                   )}
-                  <button
-                    type="button"
-                    className="btn-sm btn-ghost"
-                    aria-label={`${t("history.delete")} ${title}`}
-                    title={t("history.delete")}
-                    onClick={() => void removeConversation(conv.id)}
-                  >
-                    <TrashIcon />
-                  </button>
+
+                  <div style={{ display: "inline-flex", gap: 6 }}>
+                    {onOpenConversation && conv.message_count > 0 && (
+                      <button
+                        type="button"
+                        className="btn-sm btn-accent-soft"
+                        onClick={() => onOpenConversation(conv.id)}
+                      >
+                        {t("history.open")}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-sm btn-ghost"
+                      aria-label={`${t("history.delete")} ${title}`}
+                      title={t("history.delete")}
+                      onClick={() => void removeConversation(conv.id)}
+                    >
+                      <TrashIcon />
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {primaryJob && traceOpen && (
-              <div className="job-trace-body">
-                {linked.map((job) => (
-                  <StepTimeline
-                    key={job.id}
-                    steps={job.steps}
-                    t={t}
-                    expandedGroups={expandedGroups}
-                    onToggleGroup={toggleGroup}
-                    keyPrefix={job.id}
-                  />
-                ))}
-              </div>
-            )}
-          </article>
-        );
-      })}
+              {primaryJob && traceOpen && (
+                <div className="job-trace-body">
+                  {linked.map((job) => (
+                    <StepTimeline
+                      key={job.id}
+                      steps={job.steps}
+                      t={t}
+                      expandedGroups={expandedGroups}
+                      onToggleGroup={toggleGroup}
+                      keyPrefix={job.id}
+                    />
+                  ))}
+                </div>
+              )}
+            </article>
+          );
+        })}
 
-      {/* Unlinked harness jobs (also preserves standalone trace views) */}
+      {/* Standalone harness job executions (all harnessJobs in "runs"; only unlinked in "all") */}
       {showRuns &&
-        orphanJobs.map((job) => {
+        (filter === "runs" ? harnessJobs : orphanJobs).map((job) => {
           const open = expandedCards.has(job.id);
           const inferred = inferJobTitle(job, t("jobs.agentFlow"));
           const pills = summarizeSteps(job);
@@ -656,7 +660,7 @@ export default function Jobs({
                         </>
                       )}
                       <span className="mono">
-                        {new Date(job.created_at * 1000).toLocaleString()}
+                        {new Date(job.created_at * 1000).toLocaleString(dateLocale)}
                       </span>
                     </div>
                   </div>

@@ -74,7 +74,27 @@ def _calibration(result: dict[str, Any]) -> dict[str, Any]:
     entry: dict[str, Any] = {"level": cal["nivel"].strip()[:40], "summary": _text(cal.get("resumen"), 300),
                              "warning": _text(cal.get("advertencia"), 600), "reason": _text(cal.get("motivo"), 300),
                              "backing": None}
+    catalogo = result.get("catalogo") if isinstance(result.get("catalogo"), dict) else None
+    protocol = result.get("docking_protocol") if isinstance(result.get("docking_protocol"), dict) else {}
+    prov = protocol.get("execution_provenance") if isinstance(protocol.get("execution_provenance"), dict) else {}
+    run_sha = _text(prov.get("receptor_sha256"), 128)
     backing = cal.get("respaldo")
+    backing_sha = _text(backing.get("receptor_sha256"), 128) if isinstance(backing, dict) else None
+    backing_sha_lf = _text(backing.get("receptor_sha256_lf"), 128) if isinstance(backing, dict) else None
+    valid_shas = {s for s in (backing_sha, backing_sha_lf) if s}
+    seal_mismatch = (
+        (catalogo is not None and catalogo.get("aplica_a_esta_corrida") is False and catalogo.get("seccion") == "verificado")
+        or (bool(run_sha) and bool(valid_shas) and run_sha not in valid_shas)
+    )
+    if seal_mismatch and entry["level"] == "calibrado":
+        entry["applies_to_this_run"] = False
+        mismatch_note = (
+            "El receptor es Verificado, pero esta corrida usó otro receptor preparado o parámetros distintos: "
+            "la calibración no describe esta corrida."
+        )
+        entry["warning"] = f"{entry['warning']} {mismatch_note}".strip() if entry.get("warning") else mismatch_note
+    elif entry["level"] == "calibrado":
+        entry["applies_to_this_run"] = True
     if isinstance(backing, dict) and _number(backing.get("rho")) is not None:
         interval = backing.get("ic95")
         low, high = (interval if isinstance(interval, list) and len(interval) == 2 else (None, None))
@@ -161,7 +181,10 @@ def declared_limits(facts: dict[str, Any]) -> str:
     calibration = facts.get("calibration") or {}
     if calibration.get("level") is None:
         return "Calibración del receptor: MolDesign no la declara en esta corrida; ausente no significa calibrado."
-    parts = [f"Calibración declarada por MolDesign: {calibration.get('summary') or calibration['level']}."]
+    if calibration.get("applies_to_this_run") is False:
+        parts = ["Calibración declarada por MolDesign: el receptor figura como calibrado, pero NO aplica a esta corrida (receptor preparado o parámetros distintos)."]
+    else:
+        parts = [f"Calibración declarada por MolDesign: {calibration.get('summary') or calibration['level']}."]
     if calibration.get("warning"):
         parts.append(calibration["warning"])
     return " ".join(parts)

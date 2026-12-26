@@ -612,7 +612,7 @@ export default function Chat({
                   <p className="message-text">{message.content}</p>
                 )}
                 {remainder && (
-                  <details>
+                  <details open>
                     <summary>{t("chat.moreAnswer")}</summary>
                     <MessageText text={remainder} />
                   </details>

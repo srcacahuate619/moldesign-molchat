@@ -8,6 +8,8 @@
 
 export const READY_ENVELOPE = "molchat-ui-ready";
 export const SESSION_ENVELOPE = "molchat-host-session";
+export const RECONNECT_ENVELOPE = "molchat-ui-reconnect";
+export const DISCONNECTED_ENVELOPE = "molchat-ui-disconnected";
 
 type PostTarget = {
   postMessage: (data: unknown, origin: string) => void;
@@ -60,6 +62,28 @@ export function isSessionMessage(
   if (Object.keys(record).some((key) => !["type", "token", "locale", "theme"].includes(key))) return false;
   if ("locale" in record && record["locale"] !== "es" && record["locale"] !== "en") return false;
   if ("theme" in record && record["theme"] !== "dark" && record["theme"] !== "light") return false;
+  return true;
+}
+
+export function isEmbeddedInHost(): boolean {
+  return typeof window !== "undefined" && window.parent !== null && window.parent !== window;
+}
+
+export function notifyHostDisconnected(target: PostTarget | null = null): boolean {
+  const parent = target ?? (typeof window !== "undefined" ? window.parent : null);
+  if (!parent || (typeof window !== "undefined" && parent === window)) {
+    return false;
+  }
+  parent.postMessage({ type: DISCONNECTED_ENVELOPE }, "*");
+  return true;
+}
+
+export function requestHostReconnect(target: PostTarget | null = null): boolean {
+  const parent = target ?? (typeof window !== "undefined" ? window.parent : null);
+  if (!parent || (typeof window !== "undefined" && parent === window)) {
+    return false;
+  }
+  parent.postMessage({ type: RECONNECT_ENVELOPE }, "*");
   return true;
 }
 

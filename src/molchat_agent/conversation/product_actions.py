@@ -442,7 +442,7 @@ async def prepare_batch(bridge: MolDesignBridge, args: dict[str, Any]) -> dict[s
         if not isinstance(item, dict):
             continue
         raw_name = str(item.get("name") or f"MOL-{idx:03d}").strip()
-        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name)[:60] or f"MOL-{idx:03d}"
+        safe_name = re.sub(r"[^\w._-]+", "_", raw_name, flags=re.UNICODE).strip("_")[:60] or f"MOL-{idx:03d}"
         smiles = str(item.get("smiles") or "").strip()
         mol = Chem.MolFromSmiles(smiles) if smiles else None
         if mol is None:

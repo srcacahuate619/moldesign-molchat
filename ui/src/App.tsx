@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type CatalogEntry, type ProviderSummary } from "./lib/api";
 import { strings, type Locale, type StringKey } from "./lib/i18n";
-import { announceReady, listenForSession } from "./lib/hostSession";
+import {
+  announceReady,
+  isEmbeddedInHost,
+  listenForSession,
+  notifyHostDisconnected,
+  requestHostReconnect,
+} from "./lib/hostSession";
 import Chat from "./components/Chat";
 import Jobs from "./components/Jobs";
 import Plans from "./components/Plans";
@@ -20,6 +26,7 @@ export default function App() {
     sessionStorage.getItem(SESSION_KEY),
   );
   const [unlockFailed, setUnlockFailed] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [providerSummary, setProviderSummary] = useState<ProviderSummary | null>(null);
   const [stt, setStt] = useState("none");
@@ -60,8 +67,10 @@ export default function App() {
       sessionStorage.setItem(SESSION_KEY, candidate);
       connectedTokenRef.current = candidate;
       setUnlockFailed(false);
+      setReconnecting(false);
       setToken(candidate);
     } catch {
+      setReconnecting(false);
       setUnlockFailed(true);
     }
   }, [refreshProvider]);
@@ -78,7 +87,9 @@ export default function App() {
     connectedTokenRef.current = null;
     setToken(null);
     setProviderSummary(null);
+    setReconnecting(false);
     setTab("chat");
+    notifyHostDisconnected();
   }, [token]);
 
   const sessionInvalid = useCallback(() => {
@@ -104,7 +115,25 @@ export default function App() {
   }, [connect]);
 
   if (!token) {
-    return <Unlock t={t} failed={unlockFailed} onConnect={(v) => void connect(v)} />;
+    const embedded = isEmbeddedInHost();
+    return (
+      <Unlock
+        t={t}
+        failed={unlockFailed}
+        embedded={embedded}
+        reconnecting={reconnecting}
+        onConnect={(v) => void connect(v)}
+        onReconnect={
+          embedded
+            ? () => {
+                setReconnecting(true);
+                setUnlockFailed(false);
+                requestHostReconnect();
+              }
+            : undefined
+        }
+      />
+    );
   }
 
   const activeEngine = providerSummary?.active ?? null;
@@ -207,6 +236,7 @@ export default function App() {
         <Jobs
           token={token}
           t={t}
+          locale={locale}
           focusId={focusId}
           onOpenConversation={(id) => {
             setOpenConversation((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }));
