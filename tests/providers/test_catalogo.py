@@ -75,3 +75,16 @@ def test_opencode_go_esta_en_el_catalogo_y_envia_cabecera_de_sesion():
     assert headers["Authorization"] == "Bearer test-oc-key"
     assert headers["x-opencode-session"].startswith("molchat-")
     assert "MolChat" in headers["User-Agent"]
+
+
+def test_vercel_ai_gateway_esta_en_el_catalogo():
+    from molchat_agent.providers.registry import construir
+
+    entrada = catalogo.por_id("vercel-ai-gateway")
+    assert entrada is not None
+    assert entrada.host == "ai-gateway.vercel.sh"
+    assert entrada.base_url == "https://ai-gateway.vercel.sh/v1"
+    assert entrada.remoto and entrada.requiere_clave
+    proveedor = construir(entrada, api_key="vck_test_key_12345", modelo="deepseek/deepseek-v4.1-flash")
+    assert proveedor.config.base_url == "https://ai-gateway.vercel.sh/v1"
+    assert proveedor._headers()["Authorization"] == "Bearer vck_test_key_12345"
