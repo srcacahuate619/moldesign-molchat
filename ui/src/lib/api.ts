@@ -157,6 +157,7 @@ export interface SavedPlanParams {
   stop?: "first" | "all";
   save?: boolean;
   video?: boolean;
+  photos?: boolean;
   preparation?: boolean;
   package?: boolean;
   prompt?: string;
@@ -245,14 +246,14 @@ export const api = {
     request(t, `/v1/network/permissions/${encodeURIComponent(service)}`, { method: grant ? "POST" : "DELETE" }) as Promise<{ authorized: boolean; offline: boolean }>,
   selectPubchem: (t: string, conversation: string, cid: number) =>
     postJson(t, `/v1/conversations/${encodeURIComponent(conversation)}/pubchem-selection`, { cid }) as Promise<{ text: string }>,
-  reportCaseResult: (t: string, id: string, status: "created" | "exists" | "failed" | "unknown") =>
-    postJson(t, `/v1/case-requests/${encodeURIComponent(id)}/result`, { status }),
+  reportCaseResult: (t: string, id: string, result: import("./caseHost").CaseStatus | import("./caseHost").CaseResult) =>
+    postJson(t, `/v1/case-requests/${encodeURIComponent(id)}/result`, typeof result === "string" ? { status: result } : result),
   reportCasesResult: (t: string, id: string, result: { status: "ok" | "unavailable"; cases?: { id: string; name: string }[] }) =>
     postJson(t, `/v1/cases-requests/${encodeURIComponent(id)}/result`, result),
-  reportSmilesResult: (t: string, id: string, status: "applied" | "not_found" | "ambiguous" | "busy" | "failed" | "unknown") =>
-    postJson(t, `/v1/smiles-requests/${encodeURIComponent(id)}/result`, { status }),
-  reportReceptorResult: (t: string, id: string, status: import("./receptorHost").ReceptorStatus) =>
-    postJson(t, `/v1/receptor-requests/${encodeURIComponent(id)}/result`, { status }),
+  reportSmilesResult: (t: string, id: string, result: import("./smilesHost").SmilesStatus | import("./smilesHost").SmilesResult) =>
+    postJson(t, `/v1/smiles-requests/${encodeURIComponent(id)}/result`, typeof result === "string" ? { status: result } : result),
+  reportReceptorResult: (t: string, id: string, result: import("./receptorHost").ReceptorStatus | import("./receptorHost").ReceptorResult) =>
+    postJson(t, `/v1/receptor-requests/${encodeURIComponent(id)}/result`, typeof result === "string" ? { status: result } : result),
   reportEvaluationResult: (t: string, id: string, result: import("./evaluationHost").EvaluationResult) =>
     postJson(t, `/v1/evaluation-requests/${encodeURIComponent(id)}/result`, result),
   reportMolcyResult: (t: string, id: string, result: import("./molcyHost").MolcyResult) =>

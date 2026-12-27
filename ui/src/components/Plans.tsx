@@ -58,6 +58,7 @@ function compileProtocolPrompt(
   const actions: string[] = [];
   if (draft.params.save) actions.push(locale === "en" ? "save to Moldex" : "guardar en Moldex");
   if (draft.params.video) actions.push(locale === "en" ? "render a search video in Molcy" : "generar un vídeo de búsqueda en Molcy");
+  if (draft.params.photos) actions.push(locale === "en" ? "prepare a Molcy photo session (CPU)" : "preparar un estudio de fotos en Molcy (CPU)");
   if (draft.params.preparation) actions.push(locale === "en" ? "run the Preparation audit" : "hacer la auditoría en Preparación");
   if (draft.params.package) actions.push(locale === "en" ? "package everything in a single ZIP" : "empaquetar todo en un único ZIP");
   const extras =
@@ -186,6 +187,7 @@ export default function Plans({
         stop: "first",
         save: true,
         video: false,
+        photos: false,
         preparation: true,
         package: true,
       },
@@ -701,6 +703,7 @@ export default function Plans({
                     [
                       ["save", t("plans.optMoldex")],
                       ["video", t("plans.optVideo")],
+                      ["photos", t("plans.optPhotos")],
                       ["preparation", t("plans.optPrep")],
                       ["package", t("plans.optPackage")],
                     ] as const
@@ -890,7 +893,7 @@ export default function Plans({
               <span className="muted" style={{ fontSize: 11 }}>
                 {sensitive.length > 0
                   ? `${approved.length}/${sensitive.length}`
-                  : `${plan.steps.length} ${t("history.steps")}`}
+                  : `${plan.steps.length} ${t(plan.steps.length === 1 ? "history.step" : "history.steps")}`}
               </span>
               <button
                 type="button"
@@ -898,7 +901,7 @@ export default function Plans({
                 disabled={busy || (sensitive.length > 0 && approved.length === 0)}
                 onClick={() => void execute()}
               >
-                {t("plans.execute")}
+                {sensitive.length === 0 ? t("plans.executeReadOnly") : t("plans.execute")}
               </button>
             </div>
           </article>

@@ -1072,27 +1072,42 @@ def get_batch_status_tool(bridge: MolDesignBridge) -> Tool:
         if code != 200 or not isinstance(data, dict):
             return {"status": "unavailable", "message": "No se pudo consultar el estado del lote en MolDesign."}
         rows = data.get("results") if isinstance(data.get("results"), list) else []
-        top_rows = [
-            {
+        top_rows: list[dict[str, Any]] = []
+        for r in rows[:20]:
+            if not isinstance(r, dict):
+                continue
+            item = {
                 k: r.get(k)
-                for k in ("name", "smiles", "target_pdb_id", "status", "affinity_kcal", "error")
+                for k in (
+                    "name", "smiles", "target_pdb_id", "status", "affinity_kcal",
+                    "task_id", "molecule_id", "molecular_weight", "log_p", "tpsa",
+                    "qed", "is_pains", "error",
+                )
                 if r.get(k) is not None
             }
-            for r in rows[:15]
-            if isinstance(r, dict)
-        ]
+            se = r.get("structural_evidence")
+            if isinstance(se, dict) and se.get("stage_status"):
+                item["posebusters_status"] = se.get("stage_status")
+            top_rows.append(item)
         return {
             "status": "ok",
             "source": "MolDesign GET /evaluation/batch",
             "batch_id": data.get("batch_id", batch_id),
             "batch_status": data.get("status"),
+            "active_task_id": data.get("active_task_id"),
             "total": data.get("total"),
             "completed": data.get("completed"),
             "failed": data.get("failed"),
             "invalid_input": data.get("invalid_input"),
             "targets": data.get("targets"),
             "ranking_policy": data.get("ranking_policy"),
+            "ranking_mixto": data.get("ranking_mixto"),
             "results": top_rows,
+            "note": (
+                "Este lote corre en la cola de cribado por lotes (`/evaluation/batch/{batch_id}`). "
+                "No crea automáticamente una Cohorte congelada en la pestaña Batch ni alimenta `inspect_sar` por sí solo; "
+                "cada fila con `task_id` o `molecule_id` puede inspeccionarse con `explain_evaluation` o `audit_case_preparation`."
+            ),
         }
 
     schema = {

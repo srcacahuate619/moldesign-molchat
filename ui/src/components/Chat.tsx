@@ -243,7 +243,15 @@ export default function Chat({
   useEffect(() => {
     if (following.current) {
       const el = list.current;
-      if (el) el.scrollTop = el.scrollHeight;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+        window.requestAnimationFrame(() => {
+          if (following.current && list.current) {
+            list.current.scrollTop = list.current.scrollHeight;
+          }
+        });
+      }
+      setBehind(false);
     } else if (messages.length > 0) {
       setBehind(true);
     }
@@ -409,7 +417,7 @@ export default function Chat({
               result.used_llm ? t("chat.usedLlm") : t("chat.deterministic"),
               `${result.latency_ms} ms`,
               result.verified_values.length > 0
-                ? `${result.verified_values.length} ${t("chat.verified")}`
+                ? `${result.verified_values.length} ${t(result.verified_values.length === 1 ? "chat.verifiedOne" : "chat.verified")}`
                 : "",
             ]
               .filter(Boolean)
@@ -516,7 +524,7 @@ export default function Chat({
     [token, onSessionInvalid, t],
   );
 
-  const starters = [t("chat.starter1"), t("chat.starter2"), t("chat.starter3")];
+  const starters = [t("chat.starter1"), t("chat.starter2"), t("chat.starter3"), t("chat.starter4")];
 
   return (
     <div className="chat">

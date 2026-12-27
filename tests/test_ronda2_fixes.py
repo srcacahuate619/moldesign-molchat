@@ -144,3 +144,143 @@ def test_explain_evaluation_acepta_receptor_sha256_validos_y_expone_hashes_en_ev
     assert ev["aplica a esta corrida"] == "sí"
     assert ev["receptor_sha256"] == sha_lf
     assert ev["poses_sha256"] == "a" * 64
+
+
+def test_hydrogen_b_bug01_notebook_pdf_soporta_bold_code_anidado_sin_crash():
+    from molchat_agent.workflows.notebook import build_turn_notebook, render_turn_pdf
+
+    nb = build_turn_notebook(
+        prompt="Consulta **`codigo`** y `a*b` *c* para **`8T69`** sin romper ReportLab",
+        answer=(
+            "## Resumen\n\n"
+            "> Cita importante con **`structural_evidence`** y `poses_sha256`.\n\n"
+            "| Campo | Valor |\n|---|---|\n| Hash | **`8fc027cae876631f30518b27823ce175e844bbe9e7bc10554653a7766e21468d`** |\n"
+        ),
+        steps=[{"tool": "explain_evaluation", "detail": "task", "status": "ok", "duration_ms": 120}],
+        evidence=[],
+        references=[],
+        latency_ms=120,
+        verified_count=1,
+        lang="es",
+    )
+    pdf = render_turn_pdf(nb)
+    if pdf is not None:
+        assert pdf.startswith(b"%PDF")
+        assert len(pdf) > 500
+
+
+@pytest.mark.asyncio
+async def test_hydrogen_b_bug02_audit_case_preparation_lee_requisitos_reales():
+    import httpx
+    from molchat_agent.bridge import MolDesignBridge
+    from molchat_agent.conversation.lab_tools import audit_case_preparation_tool
+
+    real_payload = {
+        "schema": "moldesign.preparacion/1",
+        "alcance": "Auditor de readiness",
+        "transferencia_fep_demostrada": False,
+        "estado": "BLOQUEADO",
+        "razon": "1 requisito imprescindible bloquea la transferencia.",
+        "bloqueantes": ["entorno.metales_cofactores"],
+        "en_revision": ["receptor.protonacion", "receptor.seccion_catalogo"],
+        "en_revision_rutinaria": ["receptor.seccion_catalogo"],
+        "solo_rutinaria": False,
+        "decididos": [],
+        "bloques": [
+            {
+                "id": "entorno",
+                "estado": "BLOQUEADO",
+                "solo_rutinaria": False,
+                "requisitos": [
+                    {
+                        "clave": "entorno.metales_cofactores",
+                        "etiqueta": "Metales y cofactores junto al sitio",
+                        "valor": "ZN A:261 (2.0 Å)",
+                        "estado": "ABSTENCION",
+                        "razon": "El ligando coordina Zn retirado en preparación.",
+                        "imprescindible": True,
+                        "accion_recomendada": "Declarar coordinación metálica.",
+                    }
+                ],
+            }
+        ],
+    }
+
+    mid = "11111111-1111-4111-8111-111111111111"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/evaluation/dossier/{mid}/preparacion":
+            return httpx.Response(200, json=real_payload)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", transport=httpx.MockTransport(handler)) as client:
+        bridge = MolDesignBridge(client=client, token="tok")
+        tool = audit_case_preparation_tool(bridge)
+        res = await tool.execute({"molecule_id": mid})
+
+    assert res["status"] == "ok"
+    assert res["estado"] == "BLOQUEADO"
+    assert res["razon"] == "1 requisito imprescindible bloquea la transferencia."
+    assert res["en_revision"] == ["receptor.protonacion", "receptor.seccion_catalogo"]
+    assert res["en_revision_rutinaria"] == ["receptor.seccion_catalogo"]
+    assert res["total_requisitos"] == 1
+    assert res["bloques"][0]["requisitos"][0]["clave"] == "entorno.metales_cofactores"
+    assert res["bloques"][0]["requisitos"][0]["accion_recomendada"] == "Declarar coordinación metálica."
+
+
+def test_hydrogen_b_bug03_explain_evaluation_lee_structural_evidence_posebusters():
+    job = {
+        "status": "SUCCESS",
+        "result": {
+            "affinity_kcal": -9.58,
+            "vina_version": "1.2.7",
+            "structural_evidence": {
+                "stage_status": "passed",
+                "validation_engine": "posebusters:0.6.5:dock",
+                "poses_evaluated": 6,
+                "poses_produced": 6,
+                "poses": [
+                    {"rank": 1, "status": "passed", "checks": {"bond_lengths": True, "steric_clash": True}},
+                    {"rank": 2, "status": "passed", "checks": {"bond_lengths": True, "steric_clash": True}},
+                ],
+            },
+        },
+    }
+    facts = build_evaluation_facts("t-pb", job)
+    assert facts["posebusters_status"] == "passed"
+    assert facts["posebusters"]["engine"] == "posebusters:0.6.5:dock"
+    assert facts["posebusters"]["top1_checks"] == "2/2"
+    ev = evidence_values(facts)
+    assert "passed" in ev["PoseBusters"]
+    assert "posebusters:0.6.5:dock" in ev["PoseBusters"]
+
+
+def test_hydrogen_b_bug05_bloquea_bypass_3_8A_y_protege_hashes_sha256():
+    from molchat_agent.conversation.evidence import numeric_leaves
+
+    # 1) Los dígitos dentro de la fórmula C8H10N4O2 NO contaminan numeric_leaves, y 3.8A contra 4.0 se censura:
+    leaves = numeric_leaves({"formula": "C8H10N4O2", "hba": 4})
+    assert 8.0 not in leaves
+    assert 4.0 in leaves
+    redacted, issues = redact_unverified("Distancia alucinada 3.8A para cafeína C8H10N4O2.", leaves)
+    assert issues, f"3.8A se escapó: {redacted}"
+    assert "[dato no verificado]A" in redacted
+
+    # 2) Hashes SHA-256 hexadecimales que empiezan por dígito + 95 % + 1024 bits NO se censuran:
+    sha_crlf = "8fc027cae876631f30518b27823ce175e844bbe9e7bc10554653a7766e21468d"
+    clean = f"El hash {sha_crlf} con IC del 95 % y Morgan r=2 de 1024 bits es íntegro."
+    out, probs = redact_unverified(clean, set())
+    assert probs == []
+    assert out == clean
+
+
+def test_hydrogen_b_bug08_planificador_rechaza_placeholder_y_steps_vacios():
+    empty = json.dumps({"steps": [], "reason": "Enviar correos externos no existe en MolDesign."})
+    with pytest.raises(PlanContractError, match="Enviar correos externos"):
+        plan_from_content(empty, goal="Envía un email a la EMA", planner="test", allowed=["list_targets"])
+
+    placeholder = json.dumps({
+        "steps": [{"capability": "list_targets", "arguments": {}, "rationale": "placeholder"}]
+    })
+    with pytest.raises(PlanContractError, match="relleno"):
+        plan_from_content(placeholder, goal="Compra 5g en Sigma", planner="test", allowed=["list_targets"])

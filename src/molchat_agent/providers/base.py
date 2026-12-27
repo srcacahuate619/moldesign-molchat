@@ -116,7 +116,10 @@ PLANNER_BINDING_GUIDANCE = (
     "molecule_id de list_evaluations), usa un binding de esquema /2 con la forma exacta "
     '{"$from":"s1.items.0.task_id"} (rutas separadas por puntos, nunca corchetes como items[0]). '
     "Si un identificador obligatorio (como batch_id o task_id) NO aparece literalmente en el objetivo ni lo "
-    "produce un paso de lectura anterior del catálogo, omite ese paso y no inventes marcadores ni placeholders."
+    "produce un paso de lectura anterior del catálogo, omite ese paso y no inventes marcadores ni placeholders. "
+    "Si el objetivo pide acciones fuera de las capacidades disponibles (p. ej. enviar correos, comprar "
+    "reactivos o usar motores inexistentes), NUNCA inventes pasos de relleno ni uses 'placeholder': "
+    'devuelve {"steps": [], "reason": "motivo breve en español"}.'
 )
 
 
@@ -142,9 +145,10 @@ def readonly_plan_schema(safe_tools: list[CatalogEntry]) -> dict[str, Any]:
         "additionalProperties": False,
         "required": ["steps"],
         "properties": {
+            "reason": {"type": "string"},
             "steps": {
                 "type": "array",
-                "minItems": 1,
+                "minItems": 0,
                 "maxItems": MAX_STEPS,
                 "items": {
                     "type": "object",
@@ -179,11 +183,21 @@ def plan_from_content(content: str, goal: str, planner: str,
     try:
         decoded = json.loads(content)
         raw_steps = decoded["steps"]
+        if isinstance(raw_steps, list) and len(raw_steps) == 0:
+            reason = str(decoded.get("reason") or "").strip()
+            raise PlanContractError(
+                reason or "El objetivo está fuera de las capacidades disponibles de MolDesign; no se creó ningún plan."
+            )
         steps = [dict(id=f"s{n}", **item)
                  for n, item in enumerate(raw_steps, 1)]
         if allowed is not None:
             names = set(allowed)
             for step in steps:
+                rationale = str(step.get("rationale") or "").strip().lower()
+                if rationale in {"placeholder", "dummy", "noop", "no-op", "n/a", "none"} or "placeholder" in rationale:
+                    raise PlanContractError(
+                        "El objetivo está fuera de las capacidades disponibles de MolDesign; se rechazó un plan de relleno."
+                    )
                 if step.get("capability") not in names:
                     raise ProviderError(
                         f"La respuesta usa {step.get('capability')!r}, fuera "

@@ -15,6 +15,7 @@ abstention payloads.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+import asyncio
 import re
 from typing import Any
 import uuid
@@ -644,10 +645,12 @@ def check_runtime_resources_tool(bridge: MolDesignBridge) -> Tool:
         if not getattr(bridge, "token", None):
             return {"status": "unavailable", "message": "Se necesita una sesión de MolDesign."}
 
-        eng_code, eng_data = await _get_json(bridge, "/evaluation/engines", timeout=20.0)
-        hw_code, hw_data = await _get_json(bridge, "/hardware", timeout=20.0)
-        ram_code, ram_data = await _get_json(bridge, "/rescoring/ram", timeout=15.0)
-        molcy_code, molcy_data = await _get_json(bridge, "/molcy/renderizador", timeout=25.0)
+        (eng_code, eng_data), (hw_code, hw_data), (ram_code, ram_data), (molcy_code, molcy_data) = await asyncio.gather(
+            _get_json(bridge, "/evaluation/engines", timeout=20.0),
+            _get_json(bridge, "/hardware", timeout=20.0),
+            _get_json(bridge, "/rescoring/ram", timeout=15.0),
+            _get_json(bridge, "/molcy/renderizador", timeout=60.0),
+        )
 
         engines_summary: dict[str, Any] = {}
         if eng_code == 200 and isinstance(eng_data, dict):
@@ -676,13 +679,22 @@ def check_runtime_resources_tool(bridge: MolDesignBridge) -> Tool:
             ),
             "molcy_renderer": (
                 {
-                    k: molcy_data.get(k)
-                    for k in (
-                        "disponible", "motivo", "gpu_disponible", "motivo_gpu",
-                        "foto_disponible", "foto_gpu_disponible", "motivo_foto_gpu",
-                        "blender_version",
-                    )
-                    if molcy_data.get(k) is not None
+                    **{
+                        k: molcy_data.get(k)
+                        for k in (
+                            "disponible", "motivo", "gpu_disponible", "motivo_gpu",
+                            "foto_disponible", "foto_gpu_disponible", "motivo_foto_gpu",
+                            "blender_version",
+                        )
+                        if molcy_data.get(k) is not None
+                    },
+                    "video_eevee_gpu_disponible": bool(molcy_data.get("gpu_disponible")),
+                    "foto_cpu_disponible": bool(molcy_data.get("foto_disponible")),
+                    "foto_cycles_gpu_disponible": bool(molcy_data.get("foto_gpu_disponible")),
+                    "nota_gpu": (
+                        "gpu_disponible indica si Blender EEVEE puede renderizar vídeo en la GPU (incluidas GPU integradas con OpenGL/Vulkan); "
+                        "foto_gpu_disponible indica aceleración Cycles GPU (CUDA/OpenCL/HIP); foto_disponible indica que Estudio de fotos funciona en CPU."
+                    ),
                 }
                 if (molcy_code == 200 and isinstance(molcy_data, dict))
                 else "unavailable"
@@ -734,28 +746,60 @@ def audit_case_preparation_tool(bridge: MolDesignBridge) -> Tool:
         if code != 200 or not isinstance(data, dict):
             return {"status": "unavailable", "message": "No se pudo obtener la auditoría de Preparación en MolDesign."}
 
+        _BLOCK_TITLES = {
+            "receptor": "Receptor",
+            "ligando": "Ligando",
+            "pose": "Pose",
+            "entorno": "Entorno",
+            "procedencia": "Procedencia",
+        }
         compact_blocks: list[dict[str, Any]] = []
         raw_blocks = data.get("bloques") if isinstance(data.get("bloques"), list) else []
+        total_requisitos = 0
         for blk in raw_blocks[:8]:
             if not isinstance(blk, dict):
                 continue
-            checks = blk.get("controles") if isinstance(blk.get("controles"), list) else []
-            compact_checks = [
-                {
-                    k: c.get(k)
-                    for k in ("codigo", "titulo", "estado", "resumen", "motivo", "severidad")
-                    if c.get(k) is not None
-                }
-                for c in checks[:12]
-                if isinstance(c, dict)
-            ]
+            blk_id = blk.get("id") or blk.get("clave")
+            # MolDesign 1.0.4 returns `bloques[*].requisitos`; accept legacy `controles` as fallback.
+            raw_reqs = blk.get("requisitos") if isinstance(blk.get("requisitos"), list) else (
+                blk.get("controles") if isinstance(blk.get("controles"), list) else []
+            )
+            compact_reqs: list[dict[str, Any]] = []
+            for req in raw_reqs[:25]:
+                if not isinstance(req, dict):
+                    continue
+                entry: dict[str, Any] = {}
+                for k in (
+                    "clave", "codigo", "etiqueta", "titulo", "valor", "estado",
+                    "razon", "resumen", "motivo", "imprescindible", "accion_recomendada",
+                    "fuente", "severidad",
+                ):
+                    if req.get(k) is not None:
+                        entry[k] = req.get(k)
+                if isinstance(req.get("rutinaria"), dict) and req["rutinaria"].get("motivo"):
+                    entry["rutinaria"] = req["rutinaria"]["motivo"]
+                if isinstance(req.get("decision"), dict):
+                    entry["decision"] = req["decision"]
+                if entry:
+                    compact_reqs.append(entry)
+            total_requisitos += len(compact_reqs)
             compact_blocks.append({
-                "id": blk.get("id") or blk.get("clave"),
-                "titulo": blk.get("titulo") or blk.get("nombre"),
+                "id": blk_id,
+                "titulo": blk.get("titulo") or blk.get("nombre") or _BLOCK_TITLES.get(str(blk_id or "").lower(), blk_id),
                 "estado": blk.get("estado"),
-                "resumen": blk.get("resumen"),
-                "controles": compact_checks,
+                "solo_rutinaria": blk.get("solo_rutinaria"),
+                "total_requisitos": len(raw_reqs),
+                "requisitos": compact_reqs,
             })
+
+        en_revision = data.get("en_revision") if isinstance(data.get("en_revision"), list) else (
+            data.get("revisiones") if isinstance(data.get("revisiones"), list) else []
+        )
+        en_revision_rutinaria = (
+            data.get("en_revision_rutinaria") if isinstance(data.get("en_revision_rutinaria"), list) else []
+        )
+        decididos = data.get("decididos") if isinstance(data.get("decididos"), list) else []
+        razon_global = data.get("razon") or data.get("resumen")
 
         return {
             "status": "ok",
@@ -763,14 +807,23 @@ def audit_case_preparation_tool(bridge: MolDesignBridge) -> Tool:
             "molecule_id": mid,
             "task_id": tid,
             "estado": data.get("estado"),
-            "resumen": data.get("resumen"),
+            "razon": razon_global,
+            "resumen": razon_global,
             "alcance": data.get("alcance"),
+            "transferencia_fep_demostrada": data.get("transferencia_fep_demostrada"),
             "bloqueantes": data.get("bloqueantes") if isinstance(data.get("bloqueantes"), list) else [],
-            "revisiones": data.get("revisiones") if isinstance(data.get("revisiones"), list) else [],
-            "incertidumbres": data.get("incertidumbres") if isinstance(data.get("incertidumbres"), list) else [],
+            "en_revision": en_revision,
+            "en_revision_rutinaria": en_revision_rutinaria,
+            "solo_rutinaria": data.get("solo_rutinaria"),
+            "decididos": decididos,
+            "revisiones": en_revision,
+            "total_requisitos": total_requisitos,
+            "corrida": data.get("corrida") if isinstance(data.get("corrida"), dict) else None,
+            "paquete": data.get("paquete") if isinstance(data.get("paquete"), dict) else None,
             "bloques": compact_blocks,
             "note": (
                 "La abstención (BLOQUEADO o REVISION) es una salida científica válida. "
+                "Distingue bloqueantes, revisiones propias del caso y revisiones rutinarias (`en_revision_rutinaria`). "
                 "Nunca ocultes un bloqueante ni afirmes que un paquete está certificado por un proveedor externo."
             ),
         }

@@ -340,9 +340,14 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         if pending is None or pending[0] != session.sub or pending[1].done():
             return _error(404, "solicitud no encontrada")
         payload = await read_json(request)
-        if not isinstance(payload, dict) or set(payload) != {"status"} or payload["status"] not in ("created", "exists", "failed", "unknown"):
+        if (not isinstance(payload, dict) or set(payload) - {"status", "reason"}
+                or payload.get("status") not in ("created", "exists", "failed", "unknown")):
             return _error(400, "resultado no válido")
-        pending[1].set_result({"status": payload["status"]})
+        reason = payload.get("reason")
+        if reason is not None and (not isinstance(reason, str) or len(reason) > 200 or any(ord(ch) < 32 for ch in reason)):
+            return _error(400, "motivo no válido")
+        out = {"status": payload["status"], **({"reason": reason} if reason else {})}
+        pending[1].set_result(out)
         return JSONResponse({"accepted": True})
 
     async def smiles_result(request: Request) -> JSONResponse:
@@ -351,9 +356,14 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         if pending is None or pending[0] != session.sub or pending[1].done():
             return _error(404, "solicitud no encontrada")
         payload = await read_json(request)
-        if not isinstance(payload, dict) or set(payload) != {"status"} or payload["status"] not in ("applied", "not_found", "ambiguous", "busy", "failed", "unknown"):
+        if (not isinstance(payload, dict) or set(payload) - {"status", "reason"}
+                or payload.get("status") not in ("applied", "not_found", "ambiguous", "busy", "failed", "unknown")):
             return _error(400, "resultado no válido")
-        pending[1].set_result({"status": payload["status"]})
+        reason = payload.get("reason")
+        if reason is not None and (not isinstance(reason, str) or len(reason) > 200 or any(ord(ch) < 32 for ch in reason)):
+            return _error(400, "motivo no válido")
+        out = {"status": payload["status"], **({"reason": reason} if reason else {})}
+        pending[1].set_result(out)
         return JSONResponse({"accepted": True})
 
     async def receptor_result(request: Request) -> JSONResponse:
@@ -364,9 +374,13 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         payload = await read_json(request)
         allowed = {"applied", "already_selected", "case_not_found", "case_ambiguous", "receptor_not_found",
                    "receptor_ambiguous", "unavailable", "locked", "busy", "save_failed", "failed", "unknown"}
-        if not isinstance(payload, dict) or set(payload) != {"status"} or not isinstance(payload["status"], str) or payload["status"] not in allowed:
+        if (not isinstance(payload, dict) or set(payload) - {"status", "reason"}
+                or not isinstance(payload.get("status"), str) or payload["status"] not in allowed):
             return _error(400, "resultado no válido")
-        pending[1].set_result(payload)
+        reason = payload.get("reason")
+        if reason is not None and (not isinstance(reason, str) or len(reason) > 200 or any(ord(ch) < 32 for ch in reason)):
+            return _error(400, "motivo no válido")
+        pending[1].set_result({"status": payload["status"], **({"reason": reason} if reason else {})})
         return JSONResponse({"accepted": True})
 
     async def evaluation_result(request: Request) -> JSONResponse:
@@ -1533,7 +1547,10 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             except asyncio.TimeoutError:
                 await events.put({"type": "host_action_expired", "request_id": request_id})
                 result = {"status": "unknown"}
-            case_status = {"name": name, "status": result.get("status", "unknown")}
+            case_status = {
+                "name": name,
+                "status": "cancelled" if result.get("reason") == "rejected_by_user" else result.get("status", "unknown"),
+            }
             return result
         finally:
             state.case_requests.pop(request_id, None)
@@ -1559,6 +1576,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         name = case_status["name"]
         return {"created": tr(f'Se creó el caso "{name}" en MolDesign.', f'The case "{name}" was created in MolDesign.'),
                 "exists": tr(f'Ya existe un caso o carpeta con el nombre "{name}".', f'A case or folder named "{name}" already exists.'),
+                "cancelled": tr(f'Acción cancelada por el usuario; no se creó el caso "{name}".', f'Action cancelled by the user; case "{name}" was not created.'),
                 "failed": tr("MolDesign no pudo crear el caso.", "MolDesign could not create the case.")}.get(
                     case_status["status"], unconfirmed)
 
@@ -1626,6 +1644,9 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         "Para verificar el dibujo real frente a PubChem usa verify_editor_structure y comunica su estado. "
         "No afirmes que el dibujo coincide si la herramienta no lo confirmó; indica la estereoquímica no especificada. "
         "No promete información que no llegó. Comunica los errores con claridad. "
+        "Si el usuario parece principiante o pide ayuda paso a paso, empieza con un resumen claro y directo en lenguaje llano "
+        "(5-8 líneas con un solo paso siguiente concreto) y orienta hacia las pestañas reales de MolDesign "
+        "(Evaluación, Preparación, Moldex, Batch, Historial y Molcy), sin suavizar ni omitir jamás los avisos de calibración o abstención. "
         + tr("Responde en español.", "Answer in English, whatever the language of these instructions.")) }]
     conv = state.memory.get_conversation(conv_id, owner)
     historical_refs: list[dict[str, Any]] = []
@@ -2486,25 +2507,31 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                                  steps=persisted_steps or None, latency_ms=latency_ms)
         turn_notebook_ref: dict[str, Any] | None = None
         if trace and answer.strip():
-            nb = build_turn_notebook(
-                prompt=text,
-                answer=answer,
-                steps=trace,
-                evidence=evidence,
-                references=displayed_refs,
-                latency_ms=latency_ms,
-                verified_count=len(verified),
-                lang=current_lang(),
-            )
-            nb_files: dict[str, bytes] = {"cuaderno.md": render_turn_markdown(nb).encode("utf-8")}
-            pdf_bytes = render_turn_pdf(nb)
-            if pdf_bytes:
-                nb_files["cuaderno.pdf"] = pdf_bytes
-            nb_id = uuid.uuid4().hex
-            state.turn_notebooks[nb_id] = (owner, time.monotonic(), nb_files)
-            while len(state.turn_notebooks) > 24:
-                state.turn_notebooks.popitem(last=False)
-            turn_notebook_ref = {"id": nb_id, "files": sorted(nb_files.keys())}
+            try:
+                nb = build_turn_notebook(
+                    prompt=text,
+                    answer=answer,
+                    steps=trace,
+                    evidence=evidence,
+                    references=displayed_refs,
+                    latency_ms=latency_ms,
+                    verified_count=len(verified),
+                    lang=current_lang(),
+                )
+                nb_files: dict[str, bytes] = {"cuaderno.md": render_turn_markdown(nb).encode("utf-8")}
+                try:
+                    pdf_bytes = render_turn_pdf(nb)
+                    if pdf_bytes:
+                        nb_files["cuaderno.pdf"] = pdf_bytes
+                except Exception as pdf_exc:  # noqa: BLE001 - PDF rendering must NEVER abort a completed chat turn
+                    print(f"molchat: aviso: no se pudo generar cuaderno.pdf del turno: {type(pdf_exc).__name__}: {pdf_exc}", flush=True)
+                nb_id = uuid.uuid4().hex
+                state.turn_notebooks[nb_id] = (owner, time.monotonic(), nb_files)
+                while len(state.turn_notebooks) > 24:
+                    state.turn_notebooks.popitem(last=False)
+                turn_notebook_ref = {"id": nb_id, "files": sorted(nb_files.keys())}
+            except Exception as nb_exc:  # noqa: BLE001 - notebook failure is strictly non-fatal
+                print(f"molchat: aviso: no se pudo construir el cuaderno del turno: {type(nb_exc).__name__}: {nb_exc}", flush=True)
         yield {"type": "result", "result": {"text": answer, "intent": "harness", "evidence": evidence,
                "references": displayed_refs, "references_selectable": len(refs) > 1,
                "comparison_cids": comparison_cids, "suggested_actions": suggested_actions,

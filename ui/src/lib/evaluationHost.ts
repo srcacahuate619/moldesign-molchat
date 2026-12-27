@@ -22,7 +22,10 @@ export function evaluateCaseInHost(requestId: string, caseName: string): Promise
       if (typeof data.reason === "string" && data.reason.length <= 500 && !/[\x00-\x1f]/.test(data.reason)) result.reason = data.reason;
       finish(result);
     };
-    const timer = window.setTimeout(() => finish({ status: "unknown" }), 140000);
+    const timer = window.setTimeout(() => {
+      window.parent.postMessage({ type: "molchat-host-message", kind: "cancel_pending_action", request_id: requestId }, "*");
+      finish({ status: "unknown" });
+    }, 140000);
     window.addEventListener("message", onMessage);
     window.parent.postMessage({ type: "molchat-host-message", kind: "evaluate_case", request_id: requestId, case_name: caseName }, "*");
   });

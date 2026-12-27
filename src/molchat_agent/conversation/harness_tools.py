@@ -154,7 +154,12 @@ def create_case_tool(request_case: Callable[[str], Awaitable[dict[str, Any]]]) -
         result = await request_case(args["name"])
         if not isinstance(result, dict) or result.get("status") not in {"created", "exists", "failed", "unknown"}:
             return {"status": "unknown", "message": "No se confirmó el resultado en MolDesign."}
-        return {"status": result["status"], "name": args["name"]}
+        out: dict[str, Any] = {"status": result["status"], "name": args["name"]}
+        if result.get("reason") == "rejected_by_user":
+            out["status"] = "cancelled"
+            out["reason"] = "rejected_by_user"
+            out["message"] = "Acción cancelada por el usuario en MolDesign; no se creó el caso."
+        return out
 
     return Tool("create_case", "Solicita a MolDesign crear un caso nuevo solo si el usuario pidió crearlo explícitamente. "
                 "Cuando el usuario pide usar un caso nombrado, no lo crees: usa la herramienta de la acción solicitada. "
@@ -179,6 +184,9 @@ def load_case_smiles_tool(request_load: Callable[[str, str], Awaitable[dict[str,
         status = result.get("status") if isinstance(result, dict) else "unknown"
         if status not in valid:
             status = "unknown"
+        if isinstance(result, dict) and result.get("reason") == "rejected_by_user":
+            return {"status": "cancelled", "reason": "rejected_by_user", "case_name": case_name, "smiles": smiles,
+                    "message": "Acción cancelada por el usuario en MolDesign; no se modificó el caso."}
         return {"status": status, "case_name": case_name, "smiles": smiles}
 
     schema = {"type": "object", "properties": {
@@ -203,6 +211,9 @@ def assign_case_receptor_tool(request_assign: Callable[[str, str], Awaitable[dic
         status = result.get("status") if isinstance(result, dict) else "unknown"
         if status not in statuses:
             status = "unknown"
+        if isinstance(result, dict) and result.get("reason") == "rejected_by_user":
+            return {"status": "cancelled", "reason": "rejected_by_user", "case_name": case_name, "pdb_id": pdb_id,
+                    "message": "Acción cancelada por el usuario en MolDesign; no se asignó el receptor."}
         return {"status": status, "case_name": case_name, "pdb_id": pdb_id}
     schema = {"type": "object", "properties": {"case_name": {"type": "string", "maxLength": 100},
               "pdb_id": {"type": "string", "maxLength": 64}}, "required": ["case_name", "pdb_id"],
@@ -254,10 +265,13 @@ def evaluation_status_tool(bridge: MolDesignBridge) -> Tool:
         if data["status"] == "SUCCESS" and isinstance(result, dict):
             keep = ("molecule_id", "affinity_kcal", "target_name", "vina_version", "vina_random_seed")
             safe["result"] = {key: result.get(key) for key in keep if result.get(key) is not None}
+            from .explain_evaluation import _calibration as _eval_calibration, _posebusters_summary
+
+            pb_summary = _posebusters_summary(result)
+            if pb_summary:
+                safe["result"]["posebusters"] = pb_summary
             calibration = result.get("target_calibracion")
             if isinstance(calibration, dict):
-                from .explain_evaluation import _calibration as _eval_calibration
-
                 evaluated_cal = _eval_calibration(result)
                 cal_copy = dict(calibration)
                 if "applies_to_this_run" in evaluated_cal:
@@ -292,6 +306,9 @@ def evaluate_case_tool(request_evaluation: Callable[[str], Awaitable[dict[str, A
             safe["task_id"] = result["task_id"]
         if isinstance(result.get("reason"), str):
             safe["reason"] = result["reason"]
+            if result["reason"] == "rejected_by_user":
+                safe["status"] = "cancelled"
+                safe["message"] = "Evaluación cancelada por el usuario en MolDesign; no se inició el docking."
         return safe
     schema = {"type": "object", "properties": {"case_name": {"type": "string", "maxLength": 100}},
               "required": ["case_name"], "additionalProperties": False}

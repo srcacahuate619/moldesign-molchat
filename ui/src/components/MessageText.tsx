@@ -53,6 +53,8 @@ export default function MessageText({ text }: { text: string }) {
     }
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     if (heading) { nodes.push(<p className="message-heading" key={index}>{inline(heading[2])}</p>); continue; }
+    const quote = /^\s*>\s?(.*)$/.exec(line);
+    if (quote) { nodes.push(<blockquote className="message-quote" key={index}>{inline(quote[1])}</blockquote>); continue; }
     const list = /^\s*[-*]\s+(.+)$/.exec(line);
     if (list) { nodes.push(<div className="message-list-item" key={index}>• {inline(list[1])}</div>); continue; }
     if (!line) { nodes.push(<div className="message-gap" key={index} />); continue; }

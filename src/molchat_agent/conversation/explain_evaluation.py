@@ -146,6 +146,50 @@ def _protocol(result: dict[str, Any]) -> dict[str, Any] | None:
             "differences": [_text(item, 60) for item in differences[:5] if _text(item, 60)] if isinstance(differences, list) else []}
 
 
+def _posebusters_summary(result: dict[str, Any]) -> dict[str, Any] | None:
+    """Extract PoseBusters / physical validation from `structural_evidence` (1.0.4) or legacy fields."""
+    se = result.get("structural_evidence")
+    if isinstance(se, dict):
+        stage = _text(se.get("stage_status") or se.get("status") or se.get("estado"), 40)
+        engine = _text(se.get("validation_engine") or se.get("engine"), 80)
+        poses = se.get("poses") if isinstance(se.get("poses"), list) else []
+        poses_eval = se.get("poses_evaluated") if type(se.get("poses_evaluated")) is int else (len(poses) if poses else None)
+        poses_prod = se.get("poses_produced") if type(se.get("poses_produced")) is int else None
+        passed_poses = sum(1 for p in poses if isinstance(p, dict) and p.get("status") in {"passed", "pass", "ok"})
+        failed_poses = sum(1 for p in poses if isinstance(p, dict) and p.get("status") in {"failed", "fail"})
+        top1_checks = None
+        if poses and isinstance(poses[0], dict):
+            checks = poses[0].get("checks")
+            if isinstance(checks, dict) and checks:
+                ok_c = sum(1 for v in checks.values() if v is True)
+                top1_checks = f"{ok_c}/{len(checks)}"
+            elif isinstance(checks, list) and checks:
+                ok_c = sum(1 for c in checks if isinstance(c, dict) and c.get("passed") is True)
+                top1_checks = f"{ok_c}/{len(checks)}"
+        if stage or engine or poses_eval is not None:
+            summary: dict[str, Any] = {}
+            if stage:
+                summary["status"] = stage
+            if engine:
+                summary["engine"] = engine
+            if poses_eval is not None:
+                summary["poses_evaluated"] = poses_eval
+            if poses_prod is not None:
+                summary["poses_produced"] = poses_prod
+            if poses:
+                summary["poses_passed"] = passed_poses
+                summary["poses_failed"] = failed_poses
+            if top1_checks:
+                summary["top1_checks"] = top1_checks
+            return summary
+    pb = result.get("posebusters") or result.get("physical_validation")
+    if isinstance(pb, dict):
+        pb_status = _text(pb.get("status") or pb.get("estado") or pb.get("overall_status"), 40)
+        if pb_status:
+            return {"status": pb_status}
+    return None
+
+
 def build_evaluation_facts(task_id: str, job: dict[str, Any]) -> dict[str, Any]:
     """The explainable facts of one job, from an allowlist; see the module docstring."""
     out: dict[str, Any] = {"status": "ok", "task_id": task_id, "task_status": job["status"],
@@ -189,11 +233,11 @@ def build_evaluation_facts(task_id: str, job: dict[str, Any]) -> dict[str, Any]:
             provenance_hashes[out_key] = val
     if provenance_hashes:
         out["provenance_hashes"] = provenance_hashes
-    pb = result.get("posebusters") or result.get("physical_validation")
-    if isinstance(pb, dict):
-        pb_status = _text(pb.get("status") or pb.get("estado") or pb.get("overall_status"), 40)
-        if pb_status:
-            out["posebusters_status"] = pb_status
+    pb_info = _posebusters_summary(result)
+    if pb_info:
+        out["posebusters"] = pb_info
+        if pb_info.get("status"):
+            out["posebusters_status"] = pb_info["status"]
     out["absent"] = absent
     out["reading_rules"] = list(_READING_RULES)
     return out
@@ -238,7 +282,19 @@ def evidence_values(facts: dict[str, Any]) -> dict[str, str]:
             values["IC 95 %"] = f"{backing['ci95'][0]} a {backing['ci95'][1]}"
         if backing.get("n") is not None:
             values["n"] = str(backing["n"])
-    if isinstance(facts.get("posebusters_status"), str):
+    pb = facts.get("posebusters")
+    if isinstance(pb, dict) and pb.get("status"):
+        parts = [str(pb["status"])]
+        if pb.get("engine"):
+            parts.append(str(pb["engine"]))
+        if pb.get("poses_evaluated") is not None and pb.get("poses_passed") is not None:
+            parts.append(f"{pb['poses_passed']}/{pb['poses_evaluated']} poses")
+        elif pb.get("poses_evaluated") is not None:
+            parts.append(f"{pb['poses_evaluated']} poses")
+        if pb.get("top1_checks"):
+            parts.append(f"top-1 {pb['top1_checks']}")
+        values["PoseBusters"] = " · ".join(parts)
+    elif isinstance(facts.get("posebusters_status"), str):
         values["PoseBusters"] = facts["posebusters_status"]
     hashes = facts.get("provenance_hashes")
     if isinstance(hashes, dict):
