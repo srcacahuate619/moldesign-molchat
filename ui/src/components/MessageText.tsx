@@ -2,12 +2,26 @@ import { Fragment, type ReactNode } from "react";
 
 // Render the common Markdown emitted by models as React elements; HTML is always text.
 function inline(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g);
+  const parts = text.split(
+    /(\*\*`[^`\n]+`\*\*|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|(?<!\*)\*(?!\s)[^*\n]+?(?<!\s)\*(?!\*))/g,
+  );
   return parts.map((part, index) => {
-    if (part.startsWith("**") && part.endsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
-    if (part.startsWith("`") && part.endsWith("`")) return <code key={index}>{part.slice(1, -1)}</code>;
+    if (part.startsWith("**`") && part.endsWith("`**") && part.length > 6) {
+      return <strong key={index}><code>{part.slice(3, -3)}</code></strong>;
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={index}>{inline(part.slice(2, -2))}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return <code key={index}>{part.slice(1, -1)}</code>;
+    }
     const link = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
-    if (link) return <a key={index} href={link[2]} target="_blank" rel="noreferrer">{link[1]}</a>;
+    if (link) {
+      return <a key={index} href={link[2]} target="_blank" rel="noreferrer">{link[1]}</a>;
+    }
+    if (part.startsWith("*") && part.endsWith("*") && !part.startsWith("**") && part.length > 2) {
+      return <em key={index}>{part.slice(1, -1)}</em>;
+    }
     return <Fragment key={index}>{part}</Fragment>;
   });
 }

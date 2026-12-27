@@ -155,6 +155,18 @@ _FIXED_CONTEXT_LITERALS = frozenset({
     "Ertl 2000", "Lipinski 1997", "Bowes 2012",
 })
 
+#: Identificadores alfanuméricos propios del dominio (genes SLC18A2, fórmulas C8H11NO3,
+#: ChEMBL, residuos TYR433A, modelos deepseek-v4.1-flash, PDB IDs 8T69/1BN1 y versiones
+#: semver 1.0.4) que NO deben mutilarse con `[dato no verificado]`. Nunca empareja cifras
+#: con unidades físicas pegadas (12nM, 50uM, 450Da, -9.5kcal/mol, 2.5A, 30s, 500mg).
+_IDENTIFIER_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_=\[\]#])(?:"
+    r"[A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_.-]*"
+    r"|[0-9][A-Z][A-Z0-9]{2}"
+    r"|\d+(?:\.\d+){2,}"
+    r")(?![A-Za-z0-9_=\[\]#])"
+)
+
 
 def _iter_claim_numbers(text: str):
     """Yield ``(start, end, raw)`` for numeric tokens, splitting comma-lists (6,7,8) and IUPAC locants (9,10-dimetoxi)."""
@@ -177,6 +189,8 @@ def _iter_claim_numbers(text: str):
 
 def _protected_starts(text: str, literals: frozenset[str]) -> set[int]:
     starts: set[int] = set()
+    for match in _IDENTIFIER_TOKEN_RE.finditer(text):
+        starts.update(match.start() + number.start() for number in _NUMBER_RE.finditer(match.group(0)))
     for literal in literals | _FIXED_CONTEXT_LITERALS:
         if not literal:
             continue

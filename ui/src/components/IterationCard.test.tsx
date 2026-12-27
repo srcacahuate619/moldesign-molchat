@@ -50,10 +50,10 @@ beforeEach(() => {
 const renderCard = () => render(<IterationCard proposal={proposal} token="test-session" t={t} onSessionInvalid={() => {}} />);
 
 describe("IterationCard", () => {
-  it("shows everything the plan will do and runs nothing until the one approval", () => {
+  it("shows everything the plan will do and runs nothing until approved", () => {
     renderCard();
     expect(screen.getByText("3 moléculas, una por una: A, B, C")).toBeInTheDocument();
-    expect(screen.getByText(/el único clic/)).toBeInTheDocument();
+    expect(screen.getByText(/pedirá confirmación/)).toBeInTheDocument();
     expect(m.run).not.toHaveBeenCalled();
   });
 

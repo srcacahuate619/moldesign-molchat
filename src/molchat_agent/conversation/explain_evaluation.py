@@ -79,9 +79,18 @@ def _calibration(result: dict[str, Any]) -> dict[str, Any]:
     prov = protocol.get("execution_provenance") if isinstance(protocol.get("execution_provenance"), dict) else {}
     run_sha = _text(prov.get("receptor_sha256"), 128)
     backing = cal.get("respaldo")
-    backing_sha = _text(backing.get("receptor_sha256"), 128) if isinstance(backing, dict) else None
-    backing_sha_lf = _text(backing.get("receptor_sha256_lf"), 128) if isinstance(backing, dict) else None
-    valid_shas = {s for s in (backing_sha, backing_sha_lf) if s}
+    valid_shas: set[str] = set()
+    if isinstance(backing, dict):
+        for sha_key in ("receptor_sha256", "receptor_sha256_lf"):
+            sha_val = _text(backing.get(sha_key), 128)
+            if sha_val:
+                valid_shas.add(sha_val)
+        sha_list = backing.get("receptor_sha256_validos")
+        if isinstance(sha_list, list):
+            for sha_item in sha_list:
+                sha_val = _text(sha_item, 128)
+                if sha_val:
+                    valid_shas.add(sha_val)
     seal_mismatch = (
         (catalogo is not None and catalogo.get("aplica_a_esta_corrida") is False and catalogo.get("seccion") == "verificado")
         or (bool(run_sha) and bool(valid_shas) and run_sha not in valid_shas)
@@ -167,6 +176,24 @@ def build_evaluation_facts(task_id: str, job: dict[str, Any]) -> dict[str, Any]:
     out["protocol"] = _protocol(result)
     if out["protocol"] is None:
         absent.append("protocolo")
+    protocol_raw = result.get("docking_protocol") if isinstance(result.get("docking_protocol"), dict) else {}
+    prov_raw = protocol_raw.get("execution_provenance") if isinstance(protocol_raw.get("execution_provenance"), dict) else {}
+    provenance_hashes: dict[str, str] = {}
+    for src_key, out_key in (
+        ("receptor_sha256", "receptor_sha256"),
+        ("poses_sha256", "poses_sha256"),
+        ("ligand_pdbqt_sha256", "ligand_pdbqt_sha256"),
+    ):
+        val = _text(prov_raw.get(src_key), 128) or _text(result.get(src_key), 128)
+        if val:
+            provenance_hashes[out_key] = val
+    if provenance_hashes:
+        out["provenance_hashes"] = provenance_hashes
+    pb = result.get("posebusters") or result.get("physical_validation")
+    if isinstance(pb, dict):
+        pb_status = _text(pb.get("status") or pb.get("estado") or pb.get("overall_status"), 40)
+        if pb_status:
+            out["posebusters_status"] = pb_status
     out["absent"] = absent
     out["reading_rules"] = list(_READING_RULES)
     return out
@@ -202,6 +229,8 @@ def evidence_values(facts: dict[str, Any]) -> dict[str, str]:
                 values[label] = str(affinity["condition"][key])
     calibration = facts.get("calibration") or {}
     values["calibración"] = str(calibration.get("level") or "no declarada")
+    if calibration.get("applies_to_this_run") is not None:
+        values["aplica a esta corrida"] = "sí" if calibration["applies_to_this_run"] else "no"
     backing = calibration.get("backing")
     if isinstance(backing, dict):
         values["ρ de Spearman"] = str(backing["spearman_rho"])
@@ -209,6 +238,13 @@ def evidence_values(facts: dict[str, Any]) -> dict[str, str]:
             values["IC 95 %"] = f"{backing['ci95'][0]} a {backing['ci95'][1]}"
         if backing.get("n") is not None:
             values["n"] = str(backing["n"])
+    if isinstance(facts.get("posebusters_status"), str):
+        values["PoseBusters"] = facts["posebusters_status"]
+    hashes = facts.get("provenance_hashes")
+    if isinstance(hashes, dict):
+        for hkey in ("receptor_sha256", "poses_sha256"):
+            if hashes.get(hkey):
+                values[hkey] = str(hashes[hkey])
     warnings = facts.get("warnings")
     values["avisos científicos"] = str(warnings["count"]) if isinstance(warnings, dict) else "no declarados"
     protocol = facts.get("protocol")

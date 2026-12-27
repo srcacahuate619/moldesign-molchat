@@ -28,16 +28,18 @@ from .harness_tools import fetch_job
 from .lab_tools import resolve_molecule_id
 from .tool_loop import Tool
 
-SAVE, VIDEO = "save_moldex", "molcy_video"
+SAVE, VIDEO, PHOTOS = "save_moldex", "molcy_video", "molcy_photos"
 SELECTIVITY, BATCH, DOSSIER = "selectivity_panel", "batch_screening", "export_dossier"
 PROPOSAL_TTL_S = 900
 MAX_PENDING = 20
 
 SCENES = ("resultado", "receptor", "busqueda", "ensamble")
 FORMATS = ("horizontal", "vertical", "previsualizacion")
+ORIENTATIONS = ("horizontal", "vertical")
 RECEPTOR_MODES = ("automatico", "visible", "oculto")
 _FORMAT_LABEL = {"horizontal": "horizontal (biblioteca)", "vertical": "vertical (redes)",
                  "previsualizacion": "previsualización (rápida)"}
+_ORIENTATION_LABEL = {"horizontal": "horizontal (16:9)", "vertical": "vertical (9:16)"}
 _SCENE_LABEL = {"resultado": "resultado", "receptor": "receptor", "busqueda": "búsqueda", "ensamble": "ensamble"}
 
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
@@ -46,16 +48,17 @@ _UUID_RE_OR_ID = re.compile(r"[A-Za-z0-9_-]{8,80}")
 
 #: Appended to the hosted system prompt. Static: no user data is formatted in.
 ACTIONS_GUIDANCE = (
-    "Guardar una corrida en Moldex, generar un vídeo con Molcy, lanzar un panel de selectividad contra anti-dianas, "
+    "Guardar una corrida en Moldex, generar un vídeo o una sesión de fotos con Molcy, lanzar un panel de selectividad contra anti-dianas, "
     "lanzar un cribado por lotes (batch) o exportar el dossier PDF/ZIP tienen efecto: usa save_to_moldex, request_molcy_video, "
-    "propose_selectivity_panel, propose_batch_screening o propose_dossier_export solo si el usuario lo pidió. "
+    "request_molcy_photos, propose_selectivity_panel, propose_batch_screening o propose_dossier_export solo si el usuario lo pidió. "
+    "Molcy tiene DOS modos reales: Vídeo (requiere GPU compatible) y Estudio de fotos (funciona en CPU o GPU; nunca digas que Molcy no hace fotos). "
     "Esas herramientas no ejecutan nada: dejan una propuesta que la persona confirma con un botón. "
     "Nunca digas que se guardó, empezó, exportó o ejecutó; di qué quedó pendiente de su confirmación. "
-    "Un vídeo solo puede salir de una corrida guardada en Moldex: si no lo está, la propuesta del vídeo la guarda primero. "
-    "Si el usuario no dijo la escena (resultado, receptor, búsqueda o ensamble) o el formato (horizontal, vertical o previsualización), "
+    "Un vídeo o sesión de fotos solo puede salir de una corrida guardada en Moldex: si no lo está, la propuesta la guarda primero. "
+    "Si el usuario no dijo la escena (resultado, receptor, búsqueda o ensamble) o el formato/orientación (horizontal, vertical o previsualización para vídeo; horizontal o vertical para fotos), "
     "pregúntalo antes de proponer. Personaliza solo lo que el usuario pidió (título, colores en #RRGGBB, receptor visible u oculto, "
-    "etiquetas, contactos); el cierre de MolDesign es obligatorio y no se puede quitar. Si no hay GPU o Blender, dilo: no se instala "
-    "nada desde el chat. Para saber cómo va un vídeo ya pedido usa get_molcy_video_status con su job_id; para seguir un batch usa "
+    "etiquetas, contactos); el cierre de MolDesign es obligatorio y no se puede quitar. Si no hay GPU para vídeo, ofrece Estudio de fotos en CPU si foto_disponible=true; no se instala "
+    "nada desde el chat. Para saber cómo va un trabajo de Molcy ya pedido usa get_molcy_video_status con su job_id; para seguir un batch usa "
     "get_batch_status con su batch_id. ")
 
 
@@ -284,6 +287,91 @@ async def prepare_video(bridge: MolDesignBridge, args: dict[str, Any]) -> dict[s
     return {"status": "ready", "spec": {"molecule_id": ref["molecule_id"], "task_id": ref["task_id"], "scene": scene,
                                         "format": fmt, "presentation": recipe or {}, "save_first": save_first},
             "summary": {"title": "Generar vídeo con Molcy", "lines": lines, "saves_first": save_first}}
+
+
+async def prepare_photos(bridge: MolDesignBridge, args: dict[str, Any]) -> dict[str, Any]:
+    scene = args["scene"]
+    orientation = args.get("orientation", "horizontal")
+    if scene not in SCENES or orientation not in ORIENTATIONS:
+        return {"status": "invalid", "message": "Escena u orientación no válidas (usa horizontal o vertical)."}
+    recipe, problem = build_presentation(args)
+    if problem:
+        return {"status": "invalid", "message": problem}
+    ref, abstention = await _job_ref(bridge, args["task_id"].strip())
+    if abstention is not None:
+        return abstention
+    entry, listed = await _moldex_entry(bridge, ref)
+    save_first = entry is None
+    if entry is not None:
+        if not entry.get("disponible"):
+            return {"status": "source_unavailable", "message": entry.get("motivo") or "Esta corrida no puede abrir un estudio de fotos."}
+        available = [item for item in entry.get("escenas_disponibles", []) if item in SCENES]
+        if scene not in available:
+            return {"status": "scene_unavailable", "available_scenes": available,
+                    "message": f"La escena «{scene}» no está disponible para esta corrida."}
+    elif not listed:
+        return {"status": "unavailable", "message": "No se pudo consultar qué corridas están disponibles en Molcy."}
+    code, renderer = await _http(bridge, "GET", "/molcy/renderizador", timeout=120)
+    if code != 200 or not isinstance(renderer, dict):
+        return {"status": "unavailable", "message": "No se pudo comprobar si este equipo puede preparar fotos en Molcy."}
+    if not renderer.get("disponible") or not renderer.get("foto_disponible", renderer.get("disponible")):
+        return {"status": "renderer_unavailable",
+                "message": str(renderer.get("motivo") or "El estudio de fotos de Molcy no está disponible en este equipo.")[:300]}
+    device = "gpu" if renderer.get("foto_gpu_disponible") else "cpu"
+    device_note = (
+        "Dispositivo: GPU (Cycles)."
+        if device == "gpu"
+        else "Dispositivo: CPU (las fotos funcionan sin GPU dedicada; puedes seguirlas en Molcy)."
+    )
+    lines = [
+        f"Corrida {ref['task_id']}" + (f" · receptor {ref['receptor']}" if ref["receptor"] else ""),
+        f"Escena: {_SCENE_LABEL[scene]} · Orientación: {_ORIENTATION_LABEL[orientation]}",
+        *_presentation_lines(recipe or {}),
+    ]
+    if save_first:
+        lines.append("Se guardará primero en Moldex: las fotos solo pueden salir de una corrida guardada.")
+    lines.append(device_note)
+    return {
+        "status": "ready",
+        "spec": {
+            "molecule_id": ref["molecule_id"],
+            "task_id": ref["task_id"],
+            "scene": scene,
+            "orientation": orientation,
+            "device": device,
+            "presentation": recipe or {},
+            "save_first": save_first,
+        },
+        "summary": {"title": "Preparar estudio de fotos con Molcy", "lines": lines, "saves_first": save_first},
+    }
+
+
+async def run_photos(bridge: MolDesignBridge, spec: dict[str, Any]) -> dict[str, Any]:
+    if spec.get("save_first"):
+        saved = await run_save(bridge, {"molecule_id": spec["molecule_id"], "task_id": spec["task_id"], "name": None})
+        if saved.get("status") != "saved":
+            return saved
+    body: dict[str, Any] = {
+        "origen": "moldex",
+        "id": spec["molecule_id"],
+        "task_id": spec["task_id"],
+        "escena": spec["scene"],
+        "orientacion": spec.get("orientation", "horizontal"),
+        "dispositivo": spec.get("device", "cpu"),
+    }
+    if spec.get("presentation"):
+        body["presentacion"] = spec["presentation"]
+    code, data = await _http(bridge, "POST", "/molcy/fotos", body=body, timeout=60.0)
+    if code in (200, 202) and isinstance(data, dict) and isinstance(data.get("id"), str):
+        return {
+            "status": "started",
+            "job_id": data["id"],
+            "message": tr(
+                f"Sesión de fotos en cola en Molcy (trabajo {data['id']}).",
+                f"Photo session queued in Molcy (job {data['id']}).",
+            ),
+        }
+    return _failure(code, data, tr("No se pudo iniciar la sesión de fotos en Molcy.", "Could not start photo session in Molcy."))
 
 
 async def _http_bytes(
@@ -668,6 +756,8 @@ async def run_proposal(bridge: MolDesignBridge, proposal: Proposal) -> dict[str,
         return await run_save(bridge, proposal.spec)
     if proposal.kind == VIDEO:
         return await run_video(bridge, proposal.spec)
+    if proposal.kind == PHOTOS:
+        return await run_photos(bridge, proposal.spec)
     if proposal.kind == SELECTIVITY:
         return await run_selectivity(bridge, proposal.spec)
     if proposal.kind == BATCH:
@@ -682,6 +772,7 @@ def outcome_text(proposal: Proposal, outcome: dict[str, Any]) -> str:
     what = {
         SAVE: "Guardar en Moldex",
         VIDEO: "Generar vídeo con Molcy",
+        PHOTOS: "Estudio de fotos con Molcy",
         SELECTIVITY: "Panel de selectividad",
         BATCH: "Cribado por lotes (Batch)",
         DOSSIER: "Exportar dossier",
@@ -691,6 +782,8 @@ def outcome_text(proposal: Proposal, outcome: dict[str, Any]) -> str:
         return f"{what}: cancelado; no se hizo nada."
     if status == "started" and proposal.kind == VIDEO:
         return f"{what}: vídeo en cola en Molcy (trabajo {outcome['job_id']}). Puedes seguirlo en la pestaña Molcy o preguntarme cómo va."
+    if status == "started" and proposal.kind == PHOTOS:
+        return f"{what}: sesión de fotos en cola en Molcy (trabajo {outcome['job_id']}). Puedes ver las tomas en la pestaña Molcy o preguntarme cómo va."
     if status == "started" and proposal.kind == BATCH:
         return f"{what}: lote iniciado ({outcome.get('batch_id')}) con {outcome.get('total_molecules')} moléculas. Puedes preguntarme su estado cuando quieras."
     if status == "saved":
@@ -787,6 +880,34 @@ def molcy_video_tool(bridge: MolDesignBridge, propose: Propose) -> Tool:
                 "format: horizontal, vertical o previsualizacion. Personalización opcional, solo lo que el usuario pidió: title, "
                 "receptor (automatico/visible/oculto), colores #RRGGBB, show_previous, labels, contacts (si/no). "
                 "El cierre de MolDesign es obligatorio. Úsala solo si el usuario pidió el vídeo.", schema, request)
+
+
+def molcy_photos_tool(bridge: MolDesignBridge, propose: Propose) -> Tool:
+    async def request(args: dict[str, Any]) -> dict[str, Any]:
+        prepared = await prepare_photos(bridge, args)
+        if prepared["status"] != "ready":
+            return prepared
+        proposal = propose(PHOTOS, prepared["spec"], prepared["summary"])
+        if proposal is None:
+            return {"status": "busy", "message": "Ya hay una propuesta de este tipo en este turno o demasiadas pendientes."}
+        return _awaiting(proposal, prepared["summary"])
+
+    color = {"type": "string", "maxLength": 7}
+    switch = {"type": "string", "enum": ["si", "no"], "maxLength": 2}
+    schema = {"type": "object", "properties": {
+        "task_id": {"type": "string", "maxLength": 128},
+        "scene": {"type": "string", "enum": list(SCENES), "maxLength": 10},
+        "orientation": {"type": "string", "enum": list(ORIENTATIONS), "maxLength": 12},
+        "title": {"type": "string", "maxLength": 80},
+        "receptor": {"type": "string", "enum": list(RECEPTOR_MODES), "maxLength": 10},
+        "color_receptor": color, "color_residuos": color, "color_polar": color, "color_apolar": color,
+        "show_previous": switch, "labels": switch, "contacts": switch},
+        "required": ["task_id", "scene"], "additionalProperties": False}
+    return Tool("request_molcy_photos", "Prepara una sesión de Estudio de fotos en Molcy (funciona en CPU o GPU) para una corrida "
+                "terminada (task_id de evaluate_case). No renderiza: comprueba corrida, escena y equipo, y deja una propuesta que "
+                "la persona confirma con un botón. Si la corrida no está en Moldex, la propuesta la guarda primero. "
+                "scene: resultado, receptor, busqueda o ensamble. orientation: horizontal o vertical (por defecto horizontal). "
+                "Úsala cuando el usuario pida una foto, imagen fija o estudio de fotos en Molcy.", schema, request)
 
 
 def molcy_video_status_tool(bridge: MolDesignBridge) -> Tool:

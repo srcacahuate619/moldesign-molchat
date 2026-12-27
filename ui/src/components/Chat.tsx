@@ -333,6 +333,14 @@ export default function Chat({
             } else if (phase === "verifying") {
               setStatus(t("chat.verifying"));
             }
+          } else if (kind === "host_action_expired") {
+            const id = event["request_id"];
+            if (typeof id === "string" && window.parent !== window) {
+              window.parent.postMessage(
+                { type: "molchat-host-message", kind: "cancel_pending_action", request_id: id },
+                "*",
+              );
+            }
           } else if (kind === "case_create") {
             const id = event["request_id"];
             const name = event["name"];
@@ -418,7 +426,10 @@ export default function Chat({
                 suggestedActions: result.suggested_actions,
                 proposals: validProposals(result.action_proposals),
                 workflows: validWorkflows(result.workflow_proposals),
-                selectable: (result.references?.length ?? 0) > 1,
+                selectable:
+                  typeof (result as { references_selectable?: unknown }).references_selectable === "boolean"
+                    ? Boolean((result as { references_selectable?: boolean }).references_selectable)
+                    : (result.references?.filter((r) => r.cid > 0).length ?? 0) > 1,
                 steps: Array.isArray(result.steps) ? result.steps : undefined,
                 latencyMs: typeof result.latency_ms === "number" ? result.latency_ms : undefined,
                 notebook:
@@ -458,7 +469,14 @@ export default function Chat({
     aborter.current = null;
     setStatus(null);
     setActivitySteps([]);
-  }, []);
+    setMessages((prev) => {
+      if (prev.length === 0 || prev[prev.length - 1].role !== "user") return prev;
+      return [
+        ...prev,
+        { role: "assistant", content: t("chat.stopped"), evidence: [], meta: "" },
+      ];
+    });
+  }, [t]);
 
   const saveWorkflowAsPlan = useCallback(
     (proposal: WorkflowProposal) => {
@@ -627,10 +645,12 @@ export default function Chat({
                 ))}
                 {message.references && message.references.length > 0 && (
                   <ul>
-                    {message.references.map((reference) => (
-                      <li key={reference.cid}>
+                    {message.references.map((reference, refIdx) => (
+                      <li key={reference.cid > 0 ? `cid-${reference.cid}` : `ext-${reference.source}-${refIdx}`}>
                         <a href={reference.source} target="_blank" rel="noreferrer">
-                          {reference.name} · PubChem {reference.cid}
+                          {reference.provider
+                            ? `${reference.name} · ${reference.provider}${reference.external_id ? ` ${reference.external_id}` : ""}`
+                            : `${reference.name} · PubChem ${reference.cid}`}
                         </a>{" "}
                         {reference.properties && Object.keys(reference.properties).length > 0 && (
                           <details

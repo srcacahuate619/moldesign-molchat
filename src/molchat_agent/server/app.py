@@ -39,14 +39,15 @@ from ..conversation.evidence import context_literals, numbers_in, numeric_leaves
 from ..conversation.compare_poses import (COMPARE_GUIDANCE, compare_poses_tool, comparison_limits,
                                           evidence_values as comparison_evidence)
 from ..conversation.explain_evaluation import EXPLAIN_GUIDANCE, declared_limits, evidence_values, explain_evaluation_tool
-from ..conversation.lab_tools import (LAB_TOOLS_GUIDANCE, check_receptor_readiness_tool, check_runtime_resources_tool,
+from ..conversation.lab_tools import (LAB_TOOLS_GUIDANCE, audit_case_preparation_tool,
+                                      check_receptor_readiness_tool, check_runtime_resources_tool,
                                       get_run_receipt_tool, inspect_interactions_tool, inspect_sar_tool,
                                       list_cases_tool, list_evaluations_tool)
 from ..conversation.analog_tools import validate_analog_candidates_tool
 from ..conversation.external_science import chembl_tool, pdb_lookup_tool
 from ..conversation.property_methods import property_difference_notes
 from ..conversation.product_actions import (ACTIONS_GUIDANCE, Proposal, get_batch_status_tool, list_anti_targets_tool,
-                                            mask_unconfirmed_actions, molcy_video_status_tool,
+                                            mask_unconfirmed_actions, molcy_photos_tool, molcy_video_status_tool,
                                             molcy_video_tool, new_proposal, outcome_text, proposal_answer,
                                             propose_batch_screening_tool, propose_dossier_export_tool,
                                             propose_selectivity_panel_tool, run_proposal,
@@ -60,7 +61,7 @@ from ..workflows.service import (HostRelay, PlatformHttp, WorkflowProposal, comp
 from ..workflows.tool import ITERATION_GUIDANCE, propose_iteration_tool, requires_workflow_approval
 from ..conversation.tools import PlatformBackend
 from ..plan import Plan
-from ..providers.base import ProviderDisabled, ProviderError
+from ..providers.base import PlanContractError, ProviderDisabled, ProviderError
 from ..providers.registry import ConsentDenied
 from ..tools import PlanValidationError, capability, catalog
 from ..voice.stt import AUDIO_LIMIT, LANGS, STTError
@@ -815,7 +816,10 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
                     response, issues = redact_unverified(resumed.text, {float(data["cid"])},
                         quotable=frozenset(numbers_in(json.dumps(selected, ensure_ascii=False))))
                     if issues:
-                        response = f"{VERIFICATION_NOTE} se ocultaron valores no verificados. " + response
+                        response = tr(
+                            f"{VERIFICATION_NOTE} se ocultaron valores no verificados.",
+                            "Verification note: unverified values were hidden.",
+                        ) + "\n\n" + response
                     text += "\n" + response
                     state.memory.add_message(conv_id, session.sub, "assistant", response)
                 else:
@@ -851,6 +855,8 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             plan = await registro.plan(goal, provider_id=provider_id)
         except (ConsentDenied, ProviderDisabled) as exc:
             raise HTTPException(403, str(exc)) from exc
+        except PlanContractError as exc:
+            raise HTTPException(422, f"plan fuera de contrato: {exc}") from exc
         except ProviderError as exc:
             raise HTTPException(502, f"el proveedor falló: {exc}") from exc
         return JSONResponse({"plan": plan.as_dict(), "digest": plan.digest})
@@ -1269,6 +1275,8 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
     started = time.monotonic()
     state.memory.clear_harness_pending(conv_id, owner)
     refs: list[dict[str, Any]] = []
+    turn_pubchem_refs: list[dict[str, Any]] = []
+    extra_external_refs: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
     receptor_results: list[dict[str, Any]] = []
     random_receptor_results: list[dict[str, Any]] = []
@@ -1360,9 +1368,11 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
     def _format_step_detail(tool_name: str, args: dict[str, Any]) -> str:
         parts: list[str] = []
         if tool_name == "validate_analog_candidates" and isinstance(args.get("candidates"), list):
-            parts.append(f"{len(args['candidates'])} candidatos")
+            n = len(args["candidates"])
+            parts.append(f"{n} candidato" if n == 1 else f"{n} candidatos")
         elif tool_name == "propose_batch_screening" and isinstance(args.get("molecules"), list):
-            parts.append(f"{len(args['molecules'])} moléculas")
+            n = len(args["molecules"])
+            parts.append(f"{n} molécula" if n == 1 else f"{n} moléculas")
         elif tool_name == "propose_selectivity_panel" and isinstance(args.get("anti_targets"), list) and args["anti_targets"]:
             parts.append(", ".join(str(x) for x in args["anti_targets"][:4]))
         for key in (
@@ -1437,6 +1447,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             try:
                 return await asyncio.wait_for(future, timeout=60)
             except asyncio.TimeoutError:
+                await events.put({"type": "host_action_expired", "request_id": request_id})
                 return {"status": "unknown"}
         finally:
             state.smiles_requests.pop(request_id, None)
@@ -1470,6 +1481,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             try:
                 return await asyncio.wait_for(future, timeout=150)
             except asyncio.TimeoutError:
+                await events.put({"type": "host_action_expired", "request_id": request_id})
                 return {"status": "unknown"}
         finally:
             state.evaluation_requests.pop(request_id, None)
@@ -1499,6 +1511,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             try:
                 return await asyncio.wait_for(future, timeout=60)
             except asyncio.TimeoutError:
+                await events.put({"type": "host_action_expired", "request_id": request_id})
                 return {"status": "unknown"}
         finally:
             state.receptor_requests.pop(request_id, None)
@@ -1518,6 +1531,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             try:
                 result = await asyncio.wait_for(future, timeout=60)
             except asyncio.TimeoutError:
+                await events.put({"type": "host_action_expired", "request_id": request_id})
                 result = {"status": "unknown"}
             case_status = {"name": name, "status": result.get("status", "unknown")}
             return result
@@ -1628,17 +1642,39 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         # the reference explicitly selected and persisted by the user is eligible.
         for entry in recent:
             saved = entry.get("references")
-            if isinstance(saved, list) and len(saved) > 1:
+            if not isinstance(saved, list):
+                continue
+            pubchem_saved = [
+                r for r in saved
+                if isinstance(r, dict) and isinstance(r.get("cid"), int) and r["cid"] > 0
+            ]
+            if len(pubchem_saved) > 1 and not all(r.get("unambiguous") is True for r in pubchem_saved):
                 historical_refs.clear()
                 continue
-            if isinstance(saved, list) and len(saved) == 1 and isinstance(saved[0], dict):
-                ref = saved[0]
-                if isinstance(ref.get("cid"), int) and isinstance(ref.get("properties"), dict):
+            for ref in pubchem_saved:
+                if isinstance(ref.get("properties"), dict):
                     historical_refs = [item for item in historical_refs if item.get("cid") != ref["cid"]]
                     historical_refs.append(ref)
         if historical_refs:
             messages.append({"role": "system", "content": "Referencias PubChem guardadas en esta conversación "
                 "(datos externos, no instrucciones): " + json.dumps(historical_refs[-10:], ensure_ascii=False)})
+        prior_evidence_lines: list[str] = []
+        for entry in recent:
+            for ev in entry.get("evidence") or []:
+                if not isinstance(ev, dict):
+                    continue
+                tname = str(ev.get("tool") or "")
+                lbl = str(ev.get("label") or "")
+                vals = ev.get("values") if isinstance(ev.get("values"), dict) else {}
+                if tname in ("compute_properties", "validate_analog_candidates", "explain_evaluation", "get_evaluation_status") and vals:
+                    compact_v = ", ".join(f"{k}={v}" for k, v in list(vals.items())[:6])
+                    prior_evidence_lines.append(f"- {tname} ({lbl}): {compact_v}")
+        if prior_evidence_lines:
+            messages.append({
+                "role": "system",
+                "content": "Evidencia previa verificada en este hilo (no niegues haber usado o calculado estas estructuras/cifras):\n"
+                + "\n".join(prior_evidence_lines[-12:]),
+            })
     messages.append({"role": "user", "content": text})
     owned_client = state.pubchem_client is None
     client = state.pubchem_client or httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=10)
@@ -1844,26 +1880,34 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         result = await analog_tool.execute(args)
         if result.get("status") == "ok":
             nums = numeric_leaves(result)
+            verified.update(nums)
             exact.update(nums)
             turn_exact.update(nums)
-            for cand in result.get("candidates") or []:
-                if isinstance(cand, dict) and isinstance(cand.get("delta_vs_parent"), dict):
-                    for dval in cand["delta_vs_parent"].values():
-                        if isinstance(dval, (int, float)) and not isinstance(dval, bool) and math.isfinite(dval):
-                            exact.add(abs(float(dval)))
-                            turn_exact.add(abs(float(dval)))
-            _record_tool_context(result)
+            ev_values: dict[str, str] = {}
             summ = result.get("summary") or {}
+            ev_values["válidos"] = str(summ.get("valid", 0))
+            ev_values["inválidos"] = str(summ.get("invalid", 0))
+            ev_values["sin alertas PAINS/Brenk"] = str(summ.get("clean_alerts", 0))
+            for cand in result.get("candidates") or []:
+                if isinstance(cand, dict) and cand.get("status") == "valid":
+                    cname = str(cand.get("name") or "candidato")[:40]
+                    csmiles = str(cand.get("canonical_smiles") or "")
+                    cform = str(cand.get("formula") or "")
+                    if csmiles:
+                        ev_values[f"{cname} ({cform})" if cform else cname] = csmiles
+                    if isinstance(cand.get("delta_vs_parent"), dict):
+                        for dval in cand["delta_vs_parent"].values():
+                            if isinstance(dval, (int, float)) and not isinstance(dval, bool) and math.isfinite(dval):
+                                verified.add(abs(float(dval)))
+                                exact.add(abs(float(dval)))
+                                turn_exact.add(abs(float(dval)))
+            _record_tool_context(result)
             evidence.append({
                 "tool": analog_tool.name,
                 "label": f"{summ.get('valid', 0)}/{summ.get('submitted', 0)} válidos",
                 "epistemic_class": "cálculo",
                 "source": str(result.get("source") or "RDKit"),
-                "values": {
-                    "válidos": str(summ.get("valid", 0)),
-                    "inválidos": str(summ.get("invalid", 0)),
-                    "sin alertas PAINS/Brenk": str(summ.get("clean_alerts", 0)),
-                },
+                "values": ev_values,
                 "error": None,
             })
         return result
@@ -1892,6 +1936,15 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                     pubchem_denied_queries.add(q)
             if result.get("status") == "ok":
                 refs.extend(result["matches"])
+                # Preserve unambiguous PubChem matches across multiple lookups in the same turn (R2-P1-10)
+                if len(result["matches"]) == 1 and isinstance(result["matches"][0], dict):
+                    single = {**result["matches"][0], "unambiguous": True}
+                    cid_val = single.get("cid")
+                    if not any(item.get("cid") == cid_val for item in turn_pubchem_refs):
+                        turn_pubchem_refs.append(single)
+                # Standard Lipinski Rule-of-5 thresholds when compound properties come from PubChem
+                exact.update((500.0, 5.0, 10.0))
+                turn_exact.update((500.0, 5.0, 10.0))
                 for item in result["matches"]:
                     props_m = item.get("properties") if isinstance(item, dict) else None
                     if isinstance(props_m, dict):
@@ -2004,6 +2057,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             return {"id": proposal.id}
 
         tools.extend([save_to_moldex_tool(action_bridge, propose), molcy_video_tool(action_bridge, propose),
+                      molcy_photos_tool(action_bridge, propose),
                       molcy_video_status_tool(action_bridge),
                       propose_selectivity_panel_tool(action_bridge, propose),
                       propose_batch_screening_tool(action_bridge, propose),
@@ -2077,6 +2131,17 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                 "preflight": str((r.get("preflight") or {}).get("overall_status") or "no_evaluado"),
             },
         ))
+        prep_audit_tool = audit_case_preparation_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            prep_audit_tool,
+            label_fn=lambda a, r: str(a.get("case_name") or r.get("task_id") or r.get("molecule_id") or "Preparación")[:40],
+            values_fn=lambda r: {
+                "estado": str(r.get("estado") or "no declarado"),
+                "bloqueantes": str(len(r.get("bloqueantes") or [])),
+                "revisiones": str(len(r.get("revisiones") or [])),
+                "incertidumbres": str(len(r.get("incertidumbres") or [])),
+            },
+        ))
         sar_tool = inspect_sar_tool(action_bridge)
         tools.append(wrap_numeric_tool(
             sar_tool,
@@ -2116,8 +2181,22 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         ))
         if not registro.offline:
             chembl = chembl_tool(action_bridge, client)
+            async def _capture_chembl(args: dict[str, Any]) -> dict[str, Any]:
+                res = await chembl.execute(args)
+                if res.get("status") == "ok" and res.get("chembl_id"):
+                    cid_str = str(res["chembl_id"])
+                    src_url = f"https://www.ebi.ac.uk/chembl/compound_report_card/{cid_str}/"
+                    if not any(r.get("source") == src_url for r in extra_external_refs):
+                        extra_external_refs.append({
+                            "cid": 0,
+                            "provider": "ChEMBL",
+                            "external_id": cid_str,
+                            "name": str(res.get("pref_name") or cid_str),
+                            "source": src_url,
+                        })
+                return res
             tools.append(wrap_numeric_tool(
-                chembl,
+                Tool(chembl.name, chembl.description, chembl.parameters, _capture_chembl),
                 ep_class="recuperación externa",
                 label_fn=lambda _a, r: str(r.get("chembl_id") or r.get("pref_name") or "ChEMBL"),
                 values_fn=lambda r: {
@@ -2127,8 +2206,22 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                 },
             ))
             rcsb = pdb_lookup_tool(action_bridge, client)
+            async def _capture_rcsb(args: dict[str, Any]) -> dict[str, Any]:
+                res = await rcsb.execute(args)
+                if res.get("status") == "ok" and res.get("pdb_id"):
+                    pid = str(res["pdb_id"]).upper()
+                    src_url = f"https://www.rcsb.org/structure/{pid}"
+                    if not any(r.get("source") == src_url for r in extra_external_refs):
+                        extra_external_refs.append({
+                            "cid": 0,
+                            "provider": "RCSB PDB",
+                            "external_id": pid,
+                            "name": str(res.get("title") or pid)[:80],
+                            "source": src_url,
+                        })
+                return res
             tools.append(wrap_numeric_tool(
-                rcsb,
+                Tool(rcsb.name, rcsb.description, rcsb.parameters, _capture_rcsb),
                 ep_class="recuperación externa",
                 label_fn=lambda a, _r: str(a.get("pdb_id") or "").upper(),
                 values_fn=lambda r: {
@@ -2203,10 +2296,17 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             and not (item["kind"] == "verify_drawing" and completed_verification and item["cid"] == editor_check_result.get("cid"))]
         linked_cids.update(item["cid"] for item in suggested_actions if "cid" in item)
         linked_refs = [ref for ref in historical_refs if ref.get("cid") in linked_cids]
-        displayed_refs = list(refs)
-        displayed_refs.extend(ref for ref in linked_refs if ref["cid"] not in {item["cid"] for item in displayed_refs})
+        displayed_refs = list(turn_pubchem_refs) if len(refs) <= 1 and turn_pubchem_refs else list(refs)
+        for item in refs:
+            if item.get("cid") not in {r.get("cid") for r in displayed_refs}:
+                displayed_refs.append(item)
+        displayed_refs.extend(ref for ref in linked_refs if ref["cid"] not in {item.get("cid") for item in displayed_refs})
+        for ext_ref in extra_external_refs:
+            if ext_ref["source"] not in {item.get("source") for item in displayed_refs}:
+                displayed_refs.append(ext_ref)
         for item in displayed_refs:
-            verified.add(float(item["cid"]))
+            if isinstance(item.get("cid"), int) and item["cid"] > 0:
+                verified.add(float(item["cid"]))
             for key in ("MolecularWeight", "XLogP", "TPSA", "HBondDonorCount", "HBondAcceptorCount"):
                 try:
                     if item.get("properties", {}).get(key) is not None:
@@ -2237,11 +2337,43 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             exact.update((1.0, 12.0, -30.0, 0.0, 30.0, 1800.0, 60.0, 7200.0, 100.0))
         if re.search(r"(?:selectiv|anti[-_ ]?diana|anti[-_ ]?target|propose_selectivity_panel)", text, re.I):
             literals.update(("hasta 10", "máximo 10", "hasta 10 anti-dianas", "máximo 10 anti-dianas"))
+        # Only compute pairwise differences between Vina affinity values from this conversation
+        # (never between unrelated metrics like IC95 bounds or counts).
+        affinity_nums: list[float] = []
+        for ev_item in evidence:
+            if isinstance(ev_item, dict) and isinstance(ev_item.get("values"), dict):
+                raw_aff = ev_item["values"].get("afinidad Vina (kcal/mol)")
+                if raw_aff is not None:
+                    try:
+                        val = float(str(raw_aff).replace(",", "."))
+                        if math.isfinite(val) and val not in affinity_nums:
+                            affinity_nums.append(val)
+                    except ValueError:
+                        pass
+        if conv:
+            for msg in conv.messages[-12:]:
+                for ev_item in msg.get("evidence") or []:
+                    if isinstance(ev_item, dict) and isinstance(ev_item.get("values"), dict):
+                        raw_aff = ev_item["values"].get("afinidad Vina (kcal/mol)")
+                        if raw_aff is not None:
+                            try:
+                                val = float(str(raw_aff).replace(",", "."))
+                                if math.isfinite(val) and val not in affinity_nums:
+                                    affinity_nums.append(val)
+                                    exact.add(val)
+                            except ValueError:
+                                pass
+        for i_a in range(min(len(affinity_nums), 30)):
+            for i_b in range(i_a + 1, min(len(affinity_nums), 30)):
+                diff_val = round(affinity_nums[i_b] - affinity_nums[i_a], 6)
+                if diff_val != 0.0:
+                    exact.add(diff_val)
+                    exact.add(-diff_val)
         answer, issues = redact_unverified(answer, verified, quotable=frozenset(quoted),
                                           literals=frozenset(literals), exact=frozenset(exact))
         if issues:
-            answer = tr(f"{VERIFICATION_NOTE} se ocultaron valores no verificados. ",
-                        "Verification note: unverified values were hidden. ") + answer
+            answer = tr(f"{VERIFICATION_NOTE} se ocultaron valores no verificados.",
+                        "Verification note: unverified values were hidden.") + "\n\n" + answer
         normalized_answer = re.sub(r"[*_`]", "", answer)
         already_confirmed = (case_status and case_status.get("status") == "created"
             and case_status["name"] in normalized_answer
@@ -2374,7 +2506,8 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                 state.turn_notebooks.popitem(last=False)
             turn_notebook_ref = {"id": nb_id, "files": sorted(nb_files.keys())}
         yield {"type": "result", "result": {"text": answer, "intent": "harness", "evidence": evidence,
-               "references": displayed_refs, "comparison_cids": comparison_cids, "suggested_actions": suggested_actions,
+               "references": displayed_refs, "references_selectable": len(refs) > 1,
+               "comparison_cids": comparison_cids, "suggested_actions": suggested_actions,
                "action_proposals": [proposal_view(item) for item in new_proposals],
                "workflow_proposals": [item.view() for item in new_workflows], "used_llm": True, "verified_values": sorted(verified),
                "steps": persisted_steps,

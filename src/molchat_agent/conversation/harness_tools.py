@@ -256,7 +256,17 @@ def evaluation_status_tool(bridge: MolDesignBridge) -> Tool:
             safe["result"] = {key: result.get(key) for key in keep if result.get(key) is not None}
             calibration = result.get("target_calibracion")
             if isinstance(calibration, dict):
-                safe["result"]["target_calibracion"] = calibration
+                from .explain_evaluation import _calibration as _eval_calibration
+
+                evaluated_cal = _eval_calibration(result)
+                cal_copy = dict(calibration)
+                if "applies_to_this_run" in evaluated_cal:
+                    cal_copy["applies_to_this_run"] = evaluated_cal["applies_to_this_run"]
+                    if evaluated_cal["applies_to_this_run"] is False:
+                        cal_copy["requiere_advertencia"] = True
+                        if evaluated_cal.get("warning"):
+                            cal_copy["advertencia"] = evaluated_cal["warning"]
+                safe["result"]["target_calibracion"] = cal_copy
             warnings = result.get("scientific_warnings")
             safe["result"]["scientific_warnings"] = len(warnings) if isinstance(warnings, list) else None
             safe["note"] = ("affinity_kcal es la energía de Vina de la mejor pose, no una energía libre ni un Ki. "

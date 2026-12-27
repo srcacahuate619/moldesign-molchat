@@ -46,7 +46,8 @@ LAB_TOOLS_GUIDANCE = (
     "sin pedir UUIDs manualmente; get_run_receipt para comprobar la procedencia y recibo de una corrida; "
     "inspect_interactions para citar contactos reales ligando-receptor (residuos y distancias en Å) de una pose; "
     "check_receptor_readiness para auditar si un receptor está listo, qué avisos/metales/calibración tiene y ejecutar preflight sin docking; "
-    "inspect_sar para leer la tabla SAR real con Tanimoto y abstenciones de comparabilidad; "
+    "audit_case_preparation para ejecutar la auditoría completa de 5 bloques de la pestaña Preparación (estado BLOQUEADO/REVISION/TRANSFERIBLE, bloqueantes, revisiones e incertidumbres) sobre una corrida terminada; "
+    "inspect_sar para leer la tabla SAR real con Tanimoto (Morgan r=2, 1024 bits) y abstenciones de comparabilidad; "
     "validate_analog_candidates para verificar con RDKit cualquier análogo antes de proponer SMILES (validez, PAINS/Brenk, propiedades y Tanimoto); "
     "list_anti_targets para ver el panel de anti-dianas; "
     "check_runtime_resources para consultar motores instalados, CPU/RAM/GPU y disponibilidad de Molcy/Blender antes de proponer cálculos costosos; "
@@ -600,6 +601,7 @@ def inspect_sar_tool(bridge: MolDesignBridge) -> Tool:
         return {
             "status": "ok",
             "source": "MolDesign GET /sar (Tanimoto Morgan r=2 1024 bits; abstención ante protocolos distintos)",
+            "fingerprint_params": {"kind": "Morgan", "radius": 2, "bits": 1024, "use_chirality": False},
             "molecule_id": mol_id,
             "task_id": task_id,
             "target_pdb_id": data.get("target_pdb_id"),
@@ -675,7 +677,11 @@ def check_runtime_resources_tool(bridge: MolDesignBridge) -> Tool:
             "molcy_renderer": (
                 {
                     k: molcy_data.get(k)
-                    for k in ("disponible", "motivo", "gpu_disponible", "motivo_gpu", "blender_version")
+                    for k in (
+                        "disponible", "motivo", "gpu_disponible", "motivo_gpu",
+                        "foto_disponible", "foto_gpu_disponible", "motivo_foto_gpu",
+                        "blender_version",
+                    )
                     if molcy_data.get(k) is not None
                 }
                 if (molcy_code == 200 and isinstance(molcy_data, dict))
@@ -688,7 +694,103 @@ def check_runtime_resources_tool(bridge: MolDesignBridge) -> Tool:
     return Tool(
         "check_runtime_resources",
         "Solo lectura. Diagnostica los recursos reales de esta máquina y qué motores están instalados y listos en MolDesign: "
-        "AutoDock Vina, ESMFold, CPU, RAM libre, GPU/VRAM/CUDA y disponibilidad de Blender/GPU para vídeos Molcy.",
+        "AutoDock Vina, ESMFold, CPU, RAM libre, GPU/VRAM/CUDA y disponibilidad de Blender para vídeos (GPU) y Estudio de fotos (CPU o GPU) en Molcy.",
+        schema,
+        run,
+    )
+
+
+def audit_case_preparation_tool(bridge: MolDesignBridge) -> Tool:
+    """Read-only: run MolDesign's 5-block Preparation readiness audit on a finished run."""
+    async def run(args: dict[str, Any]) -> dict[str, Any]:
+        mid, tid, abstention = await resolve_molecule_id(
+            bridge,
+            molecule_id=args.get("molecule_id"),
+            task_id=args.get("task_id"),
+        )
+        if abstention is not None or mid is None:
+            return abstention or {"status": "invalid", "message": "Indica molecule_id o task_id."}
+
+        case_name = str(args.get("case_name") or "").strip()[:120] or f"Corrida {(tid or mid)[:8]}"
+        case_id = str(args.get("case_id") or "").strip()[:120] or f"audit-{(tid or mid)[:12]}"
+        projection: dict[str, Any] = {
+            "projection_version": 1,
+            "case_id": case_id,
+            "name": case_name,
+            **({"run": {"task_id": tid}} if tid else {}),
+        }
+        code, data = await _post_json(
+            bridge, f"/evaluation/dossier/{mid}/preparacion", projection, timeout=60.0
+        )
+        if code in (401, 403):
+            return {"status": "unavailable", "message": "Sesión de MolDesign no autorizada para auditar Preparación."}
+        if code == 404:
+            return {"status": "not_found", "molecule_id": mid, "task_id": tid,
+                    "message": "No se encontró esa corrida para auditar en Preparación."}
+        if code == 409:
+            detail = data.get("detail") if isinstance(data, dict) else None
+            return {"status": "not_auditable", "molecule_id": mid, "task_id": tid,
+                    "message": str(detail or "La corrida aún no es auditable en Preparación.")[:300]}
+        if code != 200 or not isinstance(data, dict):
+            return {"status": "unavailable", "message": "No se pudo obtener la auditoría de Preparación en MolDesign."}
+
+        compact_blocks: list[dict[str, Any]] = []
+        raw_blocks = data.get("bloques") if isinstance(data.get("bloques"), list) else []
+        for blk in raw_blocks[:8]:
+            if not isinstance(blk, dict):
+                continue
+            checks = blk.get("controles") if isinstance(blk.get("controles"), list) else []
+            compact_checks = [
+                {
+                    k: c.get(k)
+                    for k in ("codigo", "titulo", "estado", "resumen", "motivo", "severidad")
+                    if c.get(k) is not None
+                }
+                for c in checks[:12]
+                if isinstance(c, dict)
+            ]
+            compact_blocks.append({
+                "id": blk.get("id") or blk.get("clave"),
+                "titulo": blk.get("titulo") or blk.get("nombre"),
+                "estado": blk.get("estado"),
+                "resumen": blk.get("resumen"),
+                "controles": compact_checks,
+            })
+
+        return {
+            "status": "ok",
+            "source": "MolDesign POST /evaluation/dossier/{molecule_id}/preparacion (5 bloques de Preparación)",
+            "molecule_id": mid,
+            "task_id": tid,
+            "estado": data.get("estado"),
+            "resumen": data.get("resumen"),
+            "alcance": data.get("alcance"),
+            "bloqueantes": data.get("bloqueantes") if isinstance(data.get("bloqueantes"), list) else [],
+            "revisiones": data.get("revisiones") if isinstance(data.get("revisiones"), list) else [],
+            "incertidumbres": data.get("incertidumbres") if isinstance(data.get("incertidumbres"), list) else [],
+            "bloques": compact_blocks,
+            "note": (
+                "La abstención (BLOQUEADO o REVISION) es una salida científica válida. "
+                "Nunca ocultes un bloqueante ni afirmes que un paquete está certificado por un proveedor externo."
+            ),
+        }
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "molecule_id": {"type": "string", "maxLength": 64},
+            "task_id": {"type": "string", "maxLength": 128},
+            "case_name": {"type": "string", "maxLength": 120},
+            "case_id": {"type": "string", "maxLength": 120},
+        },
+        "required": [],
+        "additionalProperties": False,
+    }
+    return Tool(
+        "audit_case_preparation",
+        "Solo lectura. Ejecuta la auditoría completa de 5 bloques de la pestaña Preparación sobre una corrida terminada "
+        "(pasa task_id o molecule_id, y opcionalmente case_name). Devuelve el estado real (BLOQUEADO, REVISION o TRANSFERIBLE), "
+        "bloqueantes, revisiones e incertidumbres estructurales. No guarda ni modifica nada.",
         schema,
         run,
     )

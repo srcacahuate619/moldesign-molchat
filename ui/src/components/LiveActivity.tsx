@@ -17,6 +17,7 @@ const TOOL_LABELS: Record<string, StringKey> = {
   get_run_receipt: "history.tool.get_run_receipt",
   inspect_interactions: "history.tool.inspect_interactions",
   check_receptor_readiness: "history.tool.check_receptor_readiness",
+  audit_case_preparation: "history.tool.audit_case_preparation",
   inspect_sar: "history.tool.inspect_sar",
   validate_analog_candidates: "history.tool.validate_analog_candidates",
   list_anti_targets: "history.tool.list_anti_targets",
@@ -32,6 +33,7 @@ const TOOL_LABELS: Record<string, StringKey> = {
   propose_iteration: "history.tool.propose_iteration",
   save_to_moldex: "history.tool.save_to_moldex",
   request_molcy_video: "history.tool.request_molcy_video",
+  request_molcy_photos: "history.tool.request_molcy_photos",
 };
 
 const OK_STATUSES = new Set([

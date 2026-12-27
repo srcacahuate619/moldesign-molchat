@@ -527,18 +527,36 @@ input, textarea { max-width: 100%; }
   border: 1px solid var(--line);
 }
 .comparison-scroll { overflow-x: auto; }
-.markdown-table-scroll { overflow-x: auto; max-width: 100%; margin: 6px 0; }
-.markdown-table-scroll table, .comparison table {
+.markdown-table-scroll { overflow-x: auto; max-width: 100%; margin: 6px 0; -webkit-overflow-scrolling: touch; }
+.markdown-table-scroll table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-size: 12px;
+}
+.comparison table {
   border-collapse: collapse;
   width: 100%;
   font-size: 12px;
 }
-.markdown-table-scroll th, .markdown-table-scroll td {
+.markdown-table-scroll th {
   border: 1px solid var(--line);
-  padding: 5px 7px;
+  padding: 5px 8px;
   text-align: left;
   vertical-align: top;
+  white-space: nowrap;
 }
+.markdown-table-scroll td {
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+  min-width: 64px;
+  max-width: 240px;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.btn-sm { white-space: nowrap; }
 .comparison th, .comparison td {
   border-bottom: 1px solid var(--line);
   text-align: left;

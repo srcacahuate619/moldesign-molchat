@@ -86,7 +86,7 @@ async def test_asking_for_a_chain_leaves_one_card_and_runs_nothing(tmp_path, mon
     assert card["kind"] == "iteration" and card["digest"] == workflow.spec.digest
     text = "\n".join(card["lines"])
     assert "Moldex" in text and "Molcy" in text and "Preparación" in text and "único ZIP" in text and "se sigue" in text
-    assert result["text"].startswith("Dejé preparado una iteración de 3 moléculas con el umbral de -9 kcal/mol")
+    assert result["text"].startswith("Dejé preparada una iteración de 3 moléculas con el umbral de -9 kcal/mol")
     assert "ya evalué" not in result["text"] and "[dato no verificado]" not in result["text"]
     assert md.writes() == [] and workflow.state == "pending"
     # the person's own words travel with the plan; the model cannot rewrite what was asked

@@ -7,7 +7,7 @@ import { reportStatus } from "../lib/hostStatus";
 
 type Phase = "pending" | "running" | "done" | "cancelled";
 
-const KINDS = ["save_moldex", "molcy_video", "selectivity_panel", "batch_screening", "export_dossier"];
+const KINDS = ["save_moldex", "molcy_video", "molcy_photos", "selectivity_panel", "batch_screening", "export_dossier"];
 
 /** Keep only well-formed proposals: the card renders what the sidecar says, so it checks the shape first. */
 export function validProposals(value: unknown): ActionProposal[] {

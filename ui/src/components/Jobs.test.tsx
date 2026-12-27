@@ -77,7 +77,7 @@ describe("Jobs", () => {
   it("renders the terminal report with outcome hashes", async () => {
     mockGet.mockResolvedValue(DONE);
     renderJobs();
-    await waitFor(() => expect(screen.getByText("completed")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Completado")).toBeInTheDocument());
     expect(screen.getByText("sha256:test-outcome")).toBeInTheDocument();
     expect(screen.queryByText(/Cancelar/)).not.toBeInTheDocument();
   });
@@ -126,5 +126,25 @@ describe("Jobs", () => {
     expect(screen.getByText("× 3")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Abrir" }));
     expect(onOpen).toHaveBeenCalledWith("conv-1");
+  });
+
+  it("requires explicit confirmation before deleting a conversation", async () => {
+    mockListConvs.mockResolvedValueOnce([
+      { id: "conv-del", summary: "Conversación a confirmar", updated_at: 1700000000, message_count: 2 },
+    ]);
+    renderJobs(null);
+    expect(await screen.findByText("Conversación a confirmar")).toBeInTheDocument();
+    // First click reveals inline confirmation without calling DELETE.
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar Conversación a confirmar" }));
+    expect(mockDeleteConv).not.toHaveBeenCalled();
+    expect(screen.getByRole("group", { name: "¿Eliminar?" })).toBeInTheDocument();
+    // Cancelling aborts deletion cleanly.
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(mockDeleteConv).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "¿Eliminar?" })).not.toBeInTheDocument();
+    // Confirming calls DELETE exactly once.
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar Conversación a confirmar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(mockDeleteConv).toHaveBeenCalledWith("test-token", "conv-del"));
   });
 });

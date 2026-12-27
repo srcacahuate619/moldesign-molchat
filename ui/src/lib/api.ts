@@ -31,6 +31,8 @@ export interface PubChemReference {
   cid: number;
   name: string;
   source: string;
+  provider?: string;
+  external_id?: string;
   properties?: Record<string, string | number>;
   properties_available?: boolean;
 }
@@ -81,7 +83,7 @@ export type TimelineStep = "case" | "receptor" | "molecules" | "moldex" | "video
 /** An action the model proposed and the person has not confirmed. Never carries a path or a session. */
 export interface ActionProposal {
   id: string;
-  kind: "save_moldex" | "molcy_video" | "selectivity_panel" | "batch_screening" | "export_dossier";
+  kind: "save_moldex" | "molcy_video" | "molcy_photos" | "selectivity_panel" | "batch_screening" | "export_dossier";
   title: string;
   lines: string[];
   saves_first?: boolean;

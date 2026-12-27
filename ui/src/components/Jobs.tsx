@@ -315,6 +315,8 @@ export default function Jobs({
   const [filter, setFilter] = useState<HistoryFilter>("all");
   const [expandedCards, setExpandedCards] = useState<Set<string>>(() => new Set());
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [expandedOutcomes, setExpandedOutcomes] = useState<Set<string>>(() => new Set());
   const aborters = useRef<Record<string, () => void>>({});
 
   useEffect(() => {
@@ -465,6 +467,7 @@ export default function Jobs({
           failed: "jobs.failed",
           interrupted: "jobs.interrupted",
           running: "jobs.running",
+          cancelled: "jobs.cancelled",
         } as Record<string, StringKey>
       )[st] ?? "jobs.unknown",
     );
@@ -584,7 +587,7 @@ export default function Jobs({
                       onClick={() => toggleCard(primaryJob.id)}
                     >
                       <span className="mono" style={{ color: "var(--accent)" }}>
-                        {totalLinkedSteps} {t("history.steps")}
+                        {totalLinkedSteps} {totalLinkedSteps === 1 ? t("history.step") : t("history.steps")}
                       </span>
                       <span
                         style={{
@@ -609,15 +612,37 @@ export default function Jobs({
                         {t("history.open")}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn-sm btn-ghost"
-                      aria-label={`${t("history.delete")} ${title}`}
-                      title={t("history.delete")}
-                      onClick={() => void removeConversation(conv.id)}
-                    >
-                      <TrashIcon />
-                    </button>
+                    {confirmDeleteId === conv.id ? (
+                      <span style={{ display: "inline-flex", gap: 4, alignItems: "center" }} role="group" aria-label={t("history.confirmDelete")}>
+                        <button
+                          type="button"
+                          className="btn-sm btn-danger"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            void removeConversation(conv.id);
+                          }}
+                        >
+                          {t("history.delete")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-sm btn-ghost"
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          {t("history.cancelDelete")}
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-sm btn-ghost"
+                        aria-label={`${t("history.delete")} ${title}`}
+                        title={t("history.delete")}
+                        onClick={() => setConfirmDeleteId(conv.id)}
+                      >
+                        <TrashIcon />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -671,7 +696,7 @@ export default function Jobs({
                 <div className="job-actions">
                   <div className="chip-list">
                     <span className="arg-chip">
-                      {pills[0]} {t("history.steps")}
+                      {pills[0]} {pills[0] === "1" ? t("history.step") : t("history.steps")}
                     </span>
                     {pills.slice(1).map((p, i) => (
                       <span key={i} className="arg-chip">
@@ -730,7 +755,7 @@ export default function Jobs({
                       <span className="digest">{view.digest}</span>
                     </div>
                   </div>
-                  <span className={`pill ${stateTone(view.state)}`}>{view.state}</span>
+                  <span className={`pill ${stateTone(view.state)}`}>{stateLabel(view.state)}</span>
                 </div>
                 {!TERMINAL.has(view.state) && (
                   <div className="action-buttons" style={{ marginTop: 0 }}>
@@ -750,7 +775,12 @@ export default function Jobs({
                     {t("jobs.report")}
                   </div>
                   <ol className="trace-list">
-                    {outcomes.map((outcome, index) => (
+                    {outcomes.map((outcome, index) => {
+                      const outKey = `${id}:${index}`;
+                      const outOpen = expandedOutcomes.has(outKey);
+                      const hasOutput = outcome["output"] !== undefined || outcome["result"] !== undefined;
+                      const outData = outcome["output"] ?? outcome["result"];
+                      return (
                       <li key={index} className="trace-item">
                         <span
                           className={`trace-dot ${outcome["error"] ? "danger" : ""}`}
@@ -761,9 +791,26 @@ export default function Jobs({
                             <strong>{String(outcome["id"])}</strong>{" "}
                             <span className="trace-tool-code">{String(outcome["capability"])}</span>{" "}
                             <span className="muted" style={{ fontSize: 11 }}>
-                              · {String(outcome["state"])}
+                              · {stateLabel(String(outcome["state"] ?? ""))}
                             </span>
                           </span>
+                          {hasOutput && (
+                            <button
+                              type="button"
+                              className="btn-sm btn-ghost"
+                              aria-expanded={outOpen}
+                              onClick={() =>
+                                setExpandedOutcomes((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(outKey)) next.delete(outKey);
+                                  else next.add(outKey);
+                                  return next;
+                                })
+                              }
+                            >
+                              {outOpen ? t("jobs.hideOutput") : t("jobs.showOutput")}
+                            </button>
+                          )}
                         </div>
                         {typeof outcome["error"] === "string" && outcome["error"] && (
                           <div className="error" style={{ fontSize: 11.5 }}>
@@ -775,8 +822,14 @@ export default function Jobs({
                             {outcome["result_sha256"]}
                           </div>
                         )}
+                        {outOpen && hasOutput && (
+                          <pre className="muted" style={{ fontSize: 11, overflowX: "auto", maxHeight: 180, margin: "4px 0 0" }}>
+                            {typeof outData === "string" ? outData.slice(0, 2000) : JSON.stringify(outData, null, 2).slice(0, 2000)}
+                          </pre>
+                        )}
                       </li>
-                    ))}
+                      );
+                    })}
                   </ol>
                   <div className="action-buttons" style={{ marginTop: 2 }}>
                     {linksForReport(view.report).map((link, index) => (

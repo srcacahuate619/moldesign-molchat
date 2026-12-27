@@ -15,7 +15,7 @@ from enum import Enum
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal, Protocol
 
 from ..tools import PlanValidationError, catalog as get_catalog
-from ..plan import MAX_STEPS, Plan
+from ..plan import MAX_STEPS, SCHEMA_1, SCHEMA_2, Plan, is_binding
 
 CatalogEntry = dict[str, Any]
 
@@ -38,7 +38,7 @@ def _check_explicit_identifiers(plan: Plan, goal: str) -> None:
             flags = re.IGNORECASE if key == "target_pdb_id" else 0
             pattern = r"(?<![\w-])" + re.escape(value) + r"(?![\w-])"
             if re.search(pattern, goal, flags) is None:
-                raise ProviderError(
+                raise PlanContractError(
                     f"{key}: el identificador no aparece explícitamente en el objetivo")
 
 
@@ -105,6 +105,19 @@ class ChatEvent:
 
 class ProviderError(RuntimeError):
     """A provider failed without producing a usable plan."""
+
+
+class PlanContractError(ProviderError):
+    """The provider returned a plan that violated the capability contract (HTTP 422)."""
+
+
+PLANNER_BINDING_GUIDANCE = (
+    "Si un paso posterior necesita un identificador producido por un paso previo (por ejemplo task_id o "
+    "molecule_id de list_evaluations), usa un binding de esquema /2 con la forma exacta "
+    '{"$from":"s1.items.0.task_id"} (rutas separadas por puntos, nunca corchetes como items[0]). '
+    "Si un identificador obligatorio (como batch_id o task_id) NO aparece literalmente en el objetivo ni lo "
+    "produce un paso de lectura anterior del catálogo, omite ese paso y no inventes marcadores ni placeholders."
+)
 
 
 class ProviderDisabled(RuntimeError):
@@ -175,14 +188,23 @@ def plan_from_content(content: str, goal: str, planner: str,
                     raise ProviderError(
                         f"La respuesta usa {step.get('capability')!r}, fuera "
                         f"del catálogo enviado: {sorted(names)}")
-        plan = Plan.from_dict({"goal": goal, "steps": steps, "planner": planner})
+        has_bindings = any(
+            isinstance(step.get("arguments"), dict) and any(is_binding(v) for v in step["arguments"].values())
+            for step in steps
+        )
+        plan_payload: dict[str, Any] = {"goal": goal, "steps": steps, "planner": planner}
+        if has_bindings:
+            plan_payload["schema"] = SCHEMA_2
+        plan = Plan.from_dict(plan_payload)
         if allowed is not None:
             _check_explicit_identifiers(plan, goal)
         return plan
+    except PlanContractError:
+        raise
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise ProviderError(f"El proveedor no entregó un plan válido: {exc}") from exc
+        raise PlanContractError(f"El proveedor no entregó un plan válido: {exc}") from exc
     except PlanValidationError as exc:
-        raise ProviderError(f"El proveedor propuso pasos fuera de contrato: {exc}") from exc
+        raise PlanContractError(f"El proveedor propuso pasos fuera de contrato: {exc}") from exc
 
 
 # ── Límite de salida ───────────────────────────────────────────────────
