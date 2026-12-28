@@ -52,8 +52,9 @@ LAB_TOOLS_GUIDANCE = (
     "validate_analog_candidates para verificar con RDKit cualquier análogo antes de proponer SMILES (validez, PAINS/Brenk, propiedades y Tanimoto); "
     "list_anti_targets para ver el panel de anti-dianas; "
     "check_runtime_resources para consultar motores instalados, CPU/RAM/GPU y disponibilidad de Molcy/Blender antes de proponer cálculos costosos; "
+    "search_external_receptors para buscar estructuras experimentales en RCSB PDB por nombre de proteína cuando el receptor no está en el catálogo local; "
     "chembl_lookup (bioactividad experimental publicada) y pdb_lookup (metadatos RCSB PDB) solo cuando la cuenta los haya autorizado en Ajustes. "
-    "No inventes interacciones, Ki, IC50, SMILES ni métricas que no haya devuelto una herramienta. "
+    "No inventes interacciones, Ki, IC50, SMILES, coordenadas de caja ni métricas que no haya devuelto una herramienta. "
 )
 
 
@@ -844,6 +845,69 @@ def audit_case_preparation_tool(bridge: MolDesignBridge) -> Tool:
         "Solo lectura. Ejecuta la auditoría completa de 5 bloques de la pestaña Preparación sobre una corrida terminada "
         "(pasa task_id o molecule_id, y opcionalmente case_name). Devuelve el estado real (BLOQUEADO, REVISION o TRANSFERIBLE), "
         "bloqueantes, revisiones e incertidumbres estructurales. No guarda ni modifica nada.",
+        schema,
+        run,
+    )
+
+
+def search_external_receptors_tool(bridge: MolDesignBridge) -> Tool:
+    """Read-only: search RCSB PDB experimental structures by protein name via MolDesign backend."""
+    async def run(args: dict[str, Any]) -> dict[str, Any]:
+        query = str(args.get("query") or "").strip()
+        if len(query) < 2:
+            return {"status": "invalid", "message": "Indica un nombre de proteína o consulta de al menos 2 caracteres."}
+        max_results = int(args.get("max_results") or 8)
+        max_results = max(1, min(15, max_results))
+        code, data = await _post_json(
+            bridge,
+            "/targets/resolve-name",
+            {"query": query[:120], "max_results": max_results},
+            timeout=30.0,
+        )
+        if code == 403:
+            return {
+                "status": "permission_denied",
+                "message": (
+                    "La cuenta no ha autorizado la búsqueda en RCSB PDB (search.rcsb.org / data.rcsb.org) o "
+                    "MolDesign está en modo sin conexión. Autoriza ambos destinos en Ajustes → Fronteras de red."
+                ),
+            }
+        if code != 200 or not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            return {"status": "unavailable", "message": "No se pudo consultar RCSB PDB desde MolDesign."}
+        hits = [
+            {
+                k: row.get(k)
+                for k in ("pdb_id", "title", "method", "resolution", "organism")
+                if row.get(k) is not None
+            }
+            for row in data["results"][:max_results]
+            if isinstance(row, dict) and isinstance(row.get("pdb_id"), str)
+        ]
+        return {
+            "status": "ok",
+            "source": "MolDesign POST /targets/resolve-name (RCSB PDB Search API v2)",
+            "query": query,
+            "total": len(hits),
+            "results": hits,
+            "note": (
+                "Estos resultados proceden de RCSB PDB externo y NO están calibrados ni verificados en MolDesign. "
+                "Para importarlos como receptor privado en «Tus receptores», usa la propuesta de importación externa."
+            ),
+        }
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "minLength": 2, "maxLength": 120},
+            "max_results": {"type": "integer", "minimum": 1, "maximum": 15},
+        },
+        "required": ["query"],
+        "additionalProperties": False,
+    }
+    return Tool(
+        "search_external_receptors",
+        "Solo lectura. Busca estructuras experimentales en RCSB PDB por nombre de proteína (p. ej. EGFR, CDK4, VMAT2) "
+        "a través del backend de MolDesign (requiere permiso de red RCSB). No descarga ni importa nada.",
         schema,
         run,
     )

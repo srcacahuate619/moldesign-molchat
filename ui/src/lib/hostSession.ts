@@ -51,17 +51,44 @@ export function isTrustedHostOrigin(origin: string): boolean {
   );
 }
 
+export type ExecutionMode = "review" | "turbo";
+
 export function isSessionMessage(
   value: unknown,
-): value is { type: string; token: string; locale?: "es" | "en"; theme?: "dark" | "light" } {
+): value is {
+  type: string;
+  token: string;
+  locale?: "es" | "en";
+  theme?: "dark" | "light";
+  execution_mode?: ExecutionMode;
+} {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
   if (record["type"] !== SESSION_ENVELOPE) return false;
   if (typeof record["token"] !== "string" || record["token"].length === 0)
     return false;
-  if (Object.keys(record).some((key) => !["type", "token", "locale", "theme"].includes(key))) return false;
+  if (
+    Object.keys(record).some(
+      (key) => !["type", "token", "locale", "theme", "execution_mode"].includes(key),
+    )
+  )
+    return false;
   if ("locale" in record && record["locale"] !== "es" && record["locale"] !== "en") return false;
   if ("theme" in record && record["theme"] !== "dark" && record["theme"] !== "light") return false;
+  if ("execution_mode" in record && record["execution_mode"] !== "review" && record["execution_mode"] !== "turbo")
+    return false;
+  return true;
+}
+
+export function requestHostExecutionMode(
+  mode: ExecutionMode,
+  target: PostTarget | null = null,
+): boolean {
+  const parent = target ?? (typeof window !== "undefined" ? window.parent : null);
+  if (!parent || (typeof window !== "undefined" && parent === window)) {
+    return false;
+  }
+  parent.postMessage({ type: "molchat-host-message", kind: "set_execution_mode", mode }, "*");
   return true;
 }
 
@@ -106,7 +133,12 @@ export function announceReady(target: PostTarget | null = null): boolean {
  * function for effect cleanup.
  */
 export function listenForSession(
-  onToken: (token: string, locale?: "es" | "en", theme?: "dark" | "light") => void,
+  onToken: (
+    token: string,
+    locale?: "es" | "en",
+    theme?: "dark" | "light",
+    executionMode?: ExecutionMode,
+  ) => void,
   scope: ListenScope | null = null,
   expectedParent: PostTarget | null = null,
 ): () => void {
@@ -117,9 +149,15 @@ export function listenForSession(
   const listener = (event: { origin: string; data: unknown; source: unknown }) => {
     if (event.source !== parent || !isTrustedHostOrigin(event.origin)) return;
     if (!isSessionMessage(event.data)) return;
-    if (event.data.theme) onToken(event.data.token, event.data.locale, event.data.theme);
-    else if (event.data.locale) onToken(event.data.token, event.data.locale);
-    else onToken(event.data.token);
+    if (event.data.execution_mode) {
+      onToken(event.data.token, event.data.locale, event.data.theme, event.data.execution_mode);
+    } else if (event.data.theme) {
+      onToken(event.data.token, event.data.locale, event.data.theme);
+    } else if (event.data.locale) {
+      onToken(event.data.token, event.data.locale);
+    } else {
+      onToken(event.data.token);
+    }
   };
   holder.addEventListener("message", listener);
   return () => holder.removeEventListener("message", listener);

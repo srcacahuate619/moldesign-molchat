@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import type { ExecutionMode } from "../lib/hostSession";
 import type { StringKey } from "../lib/i18n";
 import { ShieldIcon } from "./Icons";
 
@@ -7,16 +8,23 @@ export default function Settings({
   token,
   t,
   stt,
+  executionMode = "review",
+  onRequestExecutionMode,
   onRevoke,
 }: {
   token: string;
   t: (key: StringKey) => string;
   stt: string;
+  executionMode?: ExecutionMode;
+  onRequestExecutionMode?: (mode: ExecutionMode) => void;
   onRevoke: () => void;
 }) {
   const [pubchem, setPubchem] = useState<{ authorized: boolean; offline: boolean } | null>(null);
   const [chembl, setChembl] = useState<{ authorized: boolean; offline: boolean } | null>(null);
   const [rcsb, setRcsb] = useState<{ authorized: boolean; offline: boolean } | null>(null);
+  const [rcsbSearch, setRcsbSearch] = useState<{ authorized: boolean; offline: boolean } | null>(null);
+  const [rcsbFiles, setRcsbFiles] = useState<{ authorized: boolean; offline: boolean } | null>(null);
+  const [alphafold, setAlphafold] = useState<{ authorized: boolean; offline: boolean } | null>(null);
   const [permissionError, setPermissionError] = useState(false);
 
   useEffect(() => {
@@ -32,6 +40,9 @@ export default function Settings({
     if (typeof api.networkPermission === "function") {
       void api.networkPermission(token, "chembl").then((v) => active && setChembl(v)).catch(() => {});
       void api.networkPermission(token, "rcsb-datos").then((v) => active && setRcsb(v)).catch(() => {});
+      void api.networkPermission(token, "rcsb").then((v) => active && setRcsbSearch(v)).catch(() => {});
+      void api.networkPermission(token, "rcsb-archivos").then((v) => active && setRcsbFiles(v)).catch(() => {});
+      void api.networkPermission(token, "alphafold").then((v) => active && setAlphafold(v)).catch(() => {});
     }
     return () => {
       active = false;
@@ -59,6 +70,38 @@ export default function Settings({
   return (
     <section className="settings" aria-label={t("nav.settings")}>
       <h2 className="visually-hidden">{t("nav.settings")}</h2>
+
+      {/* Tarjeta 0 (DEC-03): Permisos de ejecución estilo Antigravity */}
+      <div className="card" data-testid="settings-permissions-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div>
+          <p className="card-kicker" style={{ marginBottom: 2 }}>{t("permissions.title")}</p>
+          <p className="muted" style={{ margin: 0, fontSize: 11.5 }}>{t("permissions.subtitle")}</p>
+        </div>
+        <div className={`boundary-box ${executionMode === "turbo" ? "warn" : ""}`}>
+          <div className="settings-row" style={{ gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <strong style={{ fontSize: 12.5 }}>{t("permissions.actionsLabel")}</strong>
+              <p className="muted" style={{ margin: "2px 0 0", fontSize: 11.5 }}>
+                {executionMode === "turbo" ? t("permissions.turboDesc") : t("permissions.reviewDesc")}
+              </p>
+            </div>
+            <select
+              aria-label={t("permissions.actionsLabel")}
+              data-testid="settings-execution-mode-select"
+              className="mode-select"
+              value={executionMode}
+              onChange={(event) => {
+                const next = event.target.value === "turbo" ? "turbo" : "review";
+                onRequestExecutionMode?.(next);
+              }}
+            >
+              <option value="review">{t("permissions.reviewTitle")}</option>
+              <option value="turbo">{`${t("permissions.turboTitle")} (${t("permissions.turboFromSettings")})`}</option>
+            </select>
+          </div>
+          <p className="muted" style={{ margin: "4px 0 0", fontSize: 11 }}>{t("permissions.safetyNote")}</p>
+        </div>
+      </div>
 
       {/* Tarjeta 1: Fronteras de red y datos */}
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -178,6 +221,90 @@ export default function Settings({
               }}
             >
               {t(rcsb.authorized ? "settings.rcsbRevoke" : "settings.rcsbAllow")}
+            </button>
+          </div>
+        )}
+
+        {/* RCSB Búsqueda */}
+        {rcsbSearch && (
+          <div className={`boundary-box ${rcsbSearch.authorized ? "warn" : ""}`}>
+            <div className="settings-row">
+              <div>
+                <strong style={{ fontSize: 12.5 }}>RCSB PDB (Search)</strong>
+                <div className="mono dim" style={{ fontSize: 10.5 }}>search.rcsb.org</div>
+              </div>
+              <span className={`pill ${rcsbSearch.offline ? "pill-warn" : rcsbSearch.authorized ? "pill-warn" : ""}`}>
+                {t(rcsbSearch.offline ? "settings.statusOffline" : rcsbSearch.authorized ? "settings.statusAllowed" : "settings.statusBlocked")}
+              </span>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: 11.5 }}>{t("settings.rcsbSearchNote")}</p>
+            <button
+              type="button"
+              className={rcsbSearch.authorized ? "btn-ghost" : "btn-primary"}
+              onClick={() => {
+                void api
+                  .setNetworkPermission(token, "rcsb", !rcsbSearch.authorized)
+                  .then((value) => setRcsbSearch(value))
+                  .catch(() => setPermissionError(true));
+              }}
+            >
+              {t(rcsbSearch.authorized ? "settings.rcsbSearchRevoke" : "settings.rcsbSearchAllow")}
+            </button>
+          </div>
+        )}
+
+        {/* RCSB Archivos */}
+        {rcsbFiles && (
+          <div className={`boundary-box ${rcsbFiles.authorized ? "warn" : ""}`}>
+            <div className="settings-row">
+              <div>
+                <strong style={{ fontSize: 12.5 }}>RCSB PDB (Files)</strong>
+                <div className="mono dim" style={{ fontSize: 10.5 }}>files.rcsb.org</div>
+              </div>
+              <span className={`pill ${rcsbFiles.offline ? "pill-warn" : rcsbFiles.authorized ? "pill-warn" : ""}`}>
+                {t(rcsbFiles.offline ? "settings.statusOffline" : rcsbFiles.authorized ? "settings.statusAllowed" : "settings.statusBlocked")}
+              </span>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: 11.5 }}>{t("settings.rcsbFilesNote")}</p>
+            <button
+              type="button"
+              className={rcsbFiles.authorized ? "btn-ghost" : "btn-primary"}
+              onClick={() => {
+                void api
+                  .setNetworkPermission(token, "rcsb-archivos", !rcsbFiles.authorized)
+                  .then((value) => setRcsbFiles(value))
+                  .catch(() => setPermissionError(true));
+              }}
+            >
+              {t(rcsbFiles.authorized ? "settings.rcsbFilesRevoke" : "settings.rcsbFilesAllow")}
+            </button>
+          </div>
+        )}
+
+        {/* AlphaFold DB */}
+        {alphafold && (
+          <div className={`boundary-box ${alphafold.authorized ? "warn" : ""}`}>
+            <div className="settings-row">
+              <div>
+                <strong style={{ fontSize: 12.5 }}>AlphaFold DB</strong>
+                <div className="mono dim" style={{ fontSize: 10.5 }}>alphafold.ebi.ac.uk</div>
+              </div>
+              <span className={`pill ${alphafold.offline ? "pill-warn" : alphafold.authorized ? "pill-warn" : ""}`}>
+                {t(alphafold.offline ? "settings.statusOffline" : alphafold.authorized ? "settings.statusAllowed" : "settings.statusBlocked")}
+              </span>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: 11.5 }}>{t("settings.alphafoldNote")}</p>
+            <button
+              type="button"
+              className={alphafold.authorized ? "btn-ghost" : "btn-primary"}
+              onClick={() => {
+                void api
+                  .setNetworkPermission(token, "alphafold", !alphafold.authorized)
+                  .then((value) => setAlphafold(value))
+                  .catch(() => setPermissionError(true));
+              }}
+            >
+              {t(alphafold.authorized ? "settings.alphafoldRevoke" : "settings.alphafoldAllow")}
             </button>
           </div>
         )}

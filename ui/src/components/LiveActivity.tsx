@@ -1,40 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ActivityStep } from "../lib/api";
 import type { StringKey } from "../lib/i18n";
+import { toolLabel } from "../lib/toolLabels";
 
-const TOOL_LABELS: Record<string, StringKey> = {
-  pubchem_lookup: "history.tool.pubchem_lookup",
-  create_case: "history.tool.create_case",
-  compute_properties: "history.tool.compute_properties",
-  load_case_smiles: "history.tool.load_case_smiles",
-  search_receptors: "history.tool.search_receptors",
-  assign_case_receptor: "history.tool.assign_case_receptor",
-  evaluate_case: "history.tool.evaluate_case",
-  get_evaluation_status: "history.tool.evaluation_status",
-  evaluation_status: "history.tool.evaluation_status",
-  list_cases: "history.tool.list_cases",
-  list_evaluations: "history.tool.list_evaluations",
-  get_run_receipt: "history.tool.get_run_receipt",
-  inspect_interactions: "history.tool.inspect_interactions",
-  check_receptor_readiness: "history.tool.check_receptor_readiness",
-  audit_case_preparation: "history.tool.audit_case_preparation",
-  inspect_sar: "history.tool.inspect_sar",
-  validate_analog_candidates: "history.tool.validate_analog_candidates",
-  list_anti_targets: "history.tool.list_anti_targets",
-  propose_selectivity_panel: "history.tool.propose_selectivity_panel",
-  propose_batch_screening: "history.tool.propose_batch_screening",
-  get_batch_status: "history.tool.get_batch_status",
-  propose_dossier_export: "history.tool.propose_dossier_export",
-  check_runtime_resources: "history.tool.check_runtime_resources",
-  chembl_lookup: "history.tool.chembl_lookup",
-  pdb_lookup: "history.tool.pdb_lookup",
-  compare_poses: "history.tool.compare_poses",
-  explain_evaluation: "history.tool.explain_evaluation",
-  propose_iteration: "history.tool.propose_iteration",
-  save_to_moldex: "history.tool.save_to_moldex",
-  request_molcy_video: "history.tool.request_molcy_video",
-  request_molcy_photos: "history.tool.request_molcy_photos",
-};
+export { toolLabel };
 
 const OK_STATUSES = new Set([
   "ok",
@@ -49,11 +18,6 @@ const OK_STATUSES = new Set([
 ]);
 const WAIT_STATUSES = new Set(["awaiting_confirmation", "awaiting_approval"]);
 const ABSTAIN_STATUSES = new Set(["not_found", "permission_denied", "unavailable", "ambiguous", "not_ready"]);
-
-export function toolLabel(tool: string, t: (key: StringKey) => string): string {
-  const key = TOOL_LABELS[tool];
-  return key ? t(key) : tool;
-}
 
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms} ms`;

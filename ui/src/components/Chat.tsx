@@ -13,6 +13,7 @@ import {
   type WorkflowProposal,
 } from "../lib/api";
 import type { StringKey } from "../lib/i18n";
+import type { ExecutionMode } from "../lib/hostSession";
 import ActionProposalCard, { validProposals } from "./ActionProposalCard";
 import IterationCard, { validWorkflows } from "./IterationCard";
 import { ActivitySummary, LiveActivityCard, toolLabel } from "./LiveActivity";
@@ -106,6 +107,8 @@ export default function Chat({
   token,
   lang,
   t,
+  executionMode = "review",
+  onRequestExecutionMode,
   openConversation,
   queuedPrompt,
   onSessionInvalid,
@@ -113,10 +116,31 @@ export default function Chat({
   token: string;
   lang: string;
   t: (key: StringKey) => string;
+  executionMode?: ExecutionMode;
+  onRequestExecutionMode?: (mode: ExecutionMode) => void;
   openConversation?: { id: string; seq: number } | null;
   queuedPrompt?: { text: string; seq: number } | null;
   onSessionInvalid: () => void;
 }) {
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const modePickerRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (modePickerRef.current && !modePickerRef.current.contains(event.target as Node)) {
+        setModeMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setModeMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modeMenuOpen]);
   const [activeSummary, setActiveSummary] = useState<string>("");
   const activeIdRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -143,7 +167,7 @@ export default function Chat({
   const onListScroll = useCallback(() => {
     const el = list.current;
     if (!el) return;
-    following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
     if (following.current) setBehind(false);
   }, []);
 
@@ -750,6 +774,7 @@ export default function Chat({
                       proposal={proposal}
                       token={token}
                       t={t}
+                      executionMode={executionMode}
                       onSessionInvalid={onSessionInvalid}
                     />
                   ))}
@@ -819,14 +844,14 @@ export default function Chat({
               t={t}
             />
           )}
-          {behind && (
-            <li className="jump-to-latest-row">
-              <button type="button" className="jump-to-latest" onClick={toBottom}>
-                {t("chat.latest")}
-              </button>
-            </li>
-          )}
         </ol>
+        {behind && (
+          <div className="jump-to-latest-bar">
+            <button type="button" className="jump-to-latest" onClick={toBottom}>
+              {t("chat.latest")}
+            </button>
+          </div>
+        )}
         {error && (
           <p role="alert" className="error">
             {error}{" "}
@@ -869,56 +894,127 @@ export default function Chat({
           </div>
         )}
         <form
-          className="chat-input"
+          className="chat-input chat-input-column"
           onSubmit={(event) => {
             event.preventDefault();
             toBottom();
             send(input);
           }}
         >
-          {window.parent === window && (
-            <VoiceButton
-              token={token}
-              lang={lang}
-              t={t}
-              disabled={streaming}
-              onTranscript={(text) => setPendingVoice(text)}
-              onError={(message) => {
-                setLastText(null);
-                setError(message);
-              }}
-            />
-          )}
-          <label>
-            <span className="visually-hidden">{t("chat.input")}</span>
-            <textarea
-              ref={box}
-              rows={1}
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  if (!streaming && input.trim()) {
-                    toBottom();
-                    send(input);
+          <div className="chat-input-row">
+            {window.parent === window && (
+              <VoiceButton
+                token={token}
+                lang={lang}
+                t={t}
+                disabled={streaming}
+                onTranscript={(text) => setPendingVoice(text)}
+                onError={(message) => {
+                  setLastText(null);
+                  setError(message);
+                }}
+              />
+            )}
+            <label>
+              <span className="visually-hidden">{t("chat.input")}</span>
+              <textarea
+                ref={box}
+                rows={1}
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    if (!streaming && input.trim()) {
+                      toBottom();
+                      send(input);
+                    }
                   }
-                }
-              }}
-              placeholder={t("chat.input")}
-              disabled={streaming}
-            />
-          </label>
-          <button
-            type="submit"
-            className="send-button"
-            aria-label={t("chat.send")}
-            title={t("chat.send")}
-            disabled={streaming || !input.trim()}
-          >
-            <SendIcon />
-            <span className="visually-hidden">{t("chat.send")}</span>
-          </button>
+                }}
+                placeholder={t("chat.input")}
+                disabled={streaming}
+              />
+            </label>
+            <button
+              type="submit"
+              className="send-button"
+              aria-label={t("chat.send")}
+              title={t("chat.send")}
+              disabled={streaming || !input.trim()}
+            >
+              <SendIcon />
+              <span className="visually-hidden">{t("chat.send")}</span>
+            </button>
+          </div>
+          {onRequestExecutionMode && (
+            <div className="chat-composer-footer">
+              <div className="mode-picker" ref={modePickerRef}>
+                {modeMenuOpen && (
+                  <div
+                    className="mode-popover"
+                    role="menu"
+                    aria-label={t("permissions.title")}
+                    data-testid="molchat-mode-popover"
+                  >
+                    <div className="mode-popover-header">{t("permissions.title")}</div>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={executionMode === "review"}
+                      className={`mode-option ${executionMode === "review" ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setModeMenuOpen(false);
+                        onRequestExecutionMode("review");
+                      }}
+                    >
+                      <span className="mode-option-icon" aria-hidden="true">🔒</span>
+                      <span className="mode-option-body">
+                        <strong>{t("permissions.reviewTitle")}</strong>
+                        <span>{t("permissions.reviewDesc")}</span>
+                      </span>
+                      {executionMode === "review" && <span className="mode-option-check" aria-hidden="true">✓</span>}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={executionMode === "turbo"}
+                      className={`mode-option ${executionMode === "turbo" ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setModeMenuOpen(false);
+                        onRequestExecutionMode("turbo");
+                      }}
+                    >
+                      <span className="mode-option-icon" aria-hidden="true">⚡</span>
+                      <span className="mode-option-body">
+                        <strong>
+                          {t("permissions.turboTitle")}{" "}
+                          <span className="mode-option-tag">{t("permissions.turboFromSettings")}</span>
+                        </strong>
+                        <span>{t("permissions.turboDesc")}</span>
+                      </span>
+                      {executionMode === "turbo" && <span className="mode-option-check" aria-hidden="true">✓</span>}
+                    </button>
+                    <div className="mode-popover-foot">
+                      <span aria-hidden="true">ⓘ</span>
+                      <span>{t("permissions.safetyNote")}</span>
+                    </div>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className={`mode-pill ${executionMode === "turbo" ? "is-turbo" : ""}`}
+                  data-testid="molchat-mode-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={modeMenuOpen}
+                  onClick={() => setModeMenuOpen((open) => !open)}
+                >
+                  <span aria-hidden="true">{executionMode === "turbo" ? "⚡" : "🔒"}</span>
+                  <span>{executionMode === "turbo" ? t("permissions.turboTitle") : t("permissions.reviewTitle")}</span>
+                  <span className="mode-pill-caret" aria-hidden="true">⌄</span>
+                </button>
+              </div>
+            </div>
+          )}
         </form>
       </section>
     </div>

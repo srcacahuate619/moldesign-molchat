@@ -244,3 +244,90 @@ async def test_following_a_video_reads_molcy_and_writes_nothing(tmp_path, monkey
         assert chat.tool_results[0]["job_state"] == "renderizando"
     assert fake.writes() == [] and result["action_proposals"] == []
     assert [c.path for c in fake.calls] == [f"/molcy/trabajos/{VIDEO_JOB}"]
+
+
+@pytest.mark.asyncio
+async def test_h2_05a_pdf_and_zip_coexist_in_same_turn(tmp_path, monkeypatch):
+    """H2-05a: deduplicating by (kind, spec) lets PDF and ZIP dossier proposals coexist."""
+    fake = FakeMolDesign(saved=True)
+    async with Chat(tmp_path, monkeypatch, fake) as chat:
+        result = await chat.say(
+            "prepara la exportación del dossier PDF y del paquete ZIP",
+            [
+                call("propose_dossier_export", {"task_id": TASK, "format": "pdf"}, "a"),
+                call("propose_dossier_export", {"task_id": TASK, "format": "zip"}, "b"),
+            ],
+        )
+        assert [r["status"] for r in chat.tool_results] == ["awaiting_confirmation", "awaiting_confirmation"]
+    assert len(result["action_proposals"]) == 2
+    assert {card["title"] for card in result["action_proposals"]} == {
+        "Exportar dossier (PDF)",
+        "Exportar dossier (ZIP)",
+    }
+
+
+@pytest.mark.asyncio
+async def test_h2_05b_informative_body_preserved_with_proposal_frame_and_masked_claims(tmp_path, monkeypatch):
+    """H2-05b: read-only facts remain visible beneath the host confirmation frame without unconfirmed done-claims."""
+    fake = FakeMolDesign(saved=False)
+    async with Chat(tmp_path, monkeypatch, fake) as chat:
+        result = await chat.say(
+            "consulta el estado del vídeo y guarda la corrida en Moldex",
+            [
+                call("get_molcy_video_status", {"job_id": VIDEO_JOB}, "a"),
+                call("save_to_moldex", {"task_id": TASK}, "b"),
+            ],
+            final="El vídeo está en cola. Ya exporté el PDF y guardé la corrida en Moldex.",
+        )
+    assert len(result["action_proposals"]) == 1
+    assert result["text"].startswith("Dejé preparado «Guardar en Moldex». Todavía no se hizo nada")
+    assert "El vídeo está en cola." in result["text"]
+    assert "exporté" not in result["text"].lower()
+    assert "guardé la corrida" not in result["text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_h2_06_suggest_actions_drops_internal_snake_case_identifiers(tmp_path, monkeypatch):
+    """H2-06: chips leaking internal tool/field identifiers are stripped before reaching the UI."""
+    fake = FakeMolDesign(saved=True)
+    async with Chat(tmp_path, monkeypatch, fake) as chat:
+        result = await chat.say(
+            "qué puedo revisar ahora?",
+            [
+                call("suggest_next_actions", {
+                    "actions": [
+                        {"kind": "general", "text": "Ejecutar check_receptor_readiness del receptor"},
+                        {"kind": "general", "text": "Revisar si foto_gpu_disponible permite fotos"},
+                        {"kind": "general", "text": "Revisar la preparación estructural del receptor"},
+                    ]
+                }),
+            ],
+            final="Puedes revisar la preparación estructural del receptor.",
+        )
+    texts = [item["text"] for item in result["suggested_actions"]]
+    assert texts == ["Revisar la preparación estructural del receptor"]
+
+
+@pytest.mark.asyncio
+async def test_tanda5_external_receptor_import_alphafold_abstains_without_box_and_rcsb_proposes(tmp_path, monkeypatch):
+    """Tanda 5: AlphaFold without explicit human coordinates abstains; RCSB leaves confirmation card."""
+    fake = FakeMolDesign(saved=True)
+    async with Chat(tmp_path, monkeypatch, fake) as chat:
+        res_af = await chat.say(
+            "importa P08908 desde AlphaFold DB",
+            [call("propose_external_receptor_import", {"source": "alphafold", "identifier": "P08908"})],
+            final="AlphaFold DB no incluye ligando co-cristalizado; necesito coordenadas explícitas o usa Subir receptor.",
+        )
+        assert chat.tool_results[0]["status"] == "site_not_detected"
+        assert res_af["action_proposals"] == []
+
+        res_rcsb = await chat.say(
+            "importa 1M17 desde RCSB PDB",
+            [call("propose_external_receptor_import", {"source": "rcsb", "identifier": "1M17"})],
+        )
+        assert chat.tool_results[0]["status"] == "awaiting_confirmation"
+        assert len(res_rcsb["action_proposals"]) == 1
+        card = res_rcsb["action_proposals"][0]
+        assert card["kind"] == "import_external_receptor"
+        assert any("Tus receptores" in line and "NO calibrado" in line for line in card["lines"])
+    assert fake.writes() == []

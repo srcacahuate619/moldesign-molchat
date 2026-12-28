@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api, type ActionOutcome, type ActionProposal } from "../lib/api";
+import type { ExecutionMode } from "../lib/hostSession";
 import { postToHost } from "../lib/deeplinks";
 import { newNoticeId, notifyHost } from "../lib/hostNotify";
 import type { StringKey } from "../lib/i18n";
@@ -7,7 +8,16 @@ import { reportStatus } from "../lib/hostStatus";
 
 type Phase = "pending" | "running" | "done" | "cancelled";
 
-const KINDS = ["save_moldex", "molcy_video", "molcy_photos", "selectivity_panel", "batch_screening", "export_dossier"];
+const KINDS = [
+  "save_moldex",
+  "molcy_video",
+  "molcy_photos",
+  "selectivity_panel",
+  "batch_screening",
+  "export_dossier",
+  "target_variant",
+  "import_external_receptor",
+];
 
 /** Keep only well-formed proposals: the card renders what the sidecar says, so it checks the shape first. */
 export function validProposals(value: unknown): ActionProposal[] {
@@ -29,16 +39,18 @@ export function validProposals(value: unknown): ActionProposal[] {
  * what happened instead of repeating it.
  */
 export default function ActionProposalCard({
-  proposal, token, t, onSessionInvalid,
+  proposal, token, t, onSessionInvalid, executionMode = "review",
 }: {
   proposal: ActionProposal;
   token: string;
   t: (key: StringKey) => string;
   onSessionInvalid: () => void;
+  executionMode?: ExecutionMode;
 }) {
   const [phase, setPhase] = useState<Phase>("pending");
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const autoTriggered = useRef(false);
 
   // The host's bubble says when an action waits for the person, so a minimised panel does not hide it.
   useEffect(() => {
@@ -74,7 +86,16 @@ export default function ActionProposalCard({
     }
   };
 
-  const done = outcome !== null && ["started", "saved", "completed", "exported"].includes(outcome.status);
+  // DEC-03: when the host explicitly authorized Turbo mode, auto-confirm non-destructive proposals once.
+  // Backend hard gates (MOLDESIGN_OFFLINE=1, red.py, 409 SITIO_NO_DETECTADO) still run on every execution.
+  useEffect(() => {
+    if (executionMode === "turbo" && phase === "pending" && !autoTriggered.current) {
+      autoTriggered.current = true;
+      void run("confirm");
+    }
+  }, [executionMode, phase]);
+
+  const done = outcome !== null && ["started", "saved", "completed", "exported", "created", "imported"].includes(outcome.status);
   const jobId = outcome?.status === "started" && typeof outcome.job_id === "string" ? outcome.job_id : null;
   const downloadFile =
     outcome?.status === "exported" && outcome.download_available && typeof outcome.filename === "string"
@@ -122,7 +143,12 @@ export default function ActionProposalCard({
           {downloadFile && (
             <>
               {" "}
-              <button type="button" className="btn-accent-soft btn-sm" onClick={() => void downloadArtifact()}>
+              <button
+                type="button"
+                className="btn-accent-soft btn-sm btn-download-file"
+                title={downloadFile}
+                onClick={() => void downloadArtifact()}
+              >
                 {downloadFile}
               </button>
             </>

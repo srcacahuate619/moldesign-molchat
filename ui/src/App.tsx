@@ -6,7 +6,9 @@ import {
   isEmbeddedInHost,
   listenForSession,
   notifyHostDisconnected,
+  requestHostExecutionMode,
   requestHostReconnect,
+  type ExecutionMode,
 } from "./lib/hostSession";
 import Chat from "./components/Chat";
 import Jobs from "./components/Jobs";
@@ -38,6 +40,16 @@ export default function App() {
   );
   const [tab, setTab] = useState<Tab>("chat");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>("review");
+
+  const handleRequestExecutionMode = useCallback((nextMode: ExecutionMode) => {
+    if (isEmbeddedInHost()) {
+      // DEC-03: host owns execution mode authority; iframe only requests changes.
+      requestHostExecutionMode(nextMode);
+      return;
+    }
+    setExecutionMode(nextMode);
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -99,13 +111,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unlisten = listenForSession((candidate, hostLocale, hostTheme) => {
+    const unlisten = listenForSession((candidate, hostLocale, hostTheme, hostExecutionMode) => {
       if (hostTheme) setTheme(hostTheme);
+      if (hostExecutionMode) setExecutionMode(hostExecutionMode);
       if (hostLocale) {
         localStorage.setItem(LOCALE_KEY, hostLocale);
         setLocale(hostLocale);
       }
-      // If MolDesign only pushed a theme/locale change for the same active session,
+      // If MolDesign only pushed a theme/locale/mode change for the same active session,
       // apply it immediately without resetting or re-fetching the session.
       if (candidate && candidate === connectedTokenRef.current) return;
       void connect(candidate);
@@ -210,6 +223,8 @@ export default function App() {
           token={token}
           lang={locale}
           t={t}
+          executionMode={executionMode}
+          onRequestExecutionMode={handleRequestExecutionMode}
           openConversation={openConversation}
           queuedPrompt={queuedPrompt}
           onSessionInvalid={sessionInvalid}
@@ -250,6 +265,8 @@ export default function App() {
           token={token}
           t={t}
           stt={stt}
+          executionMode={executionMode}
+          onRequestExecutionMode={handleRequestExecutionMode}
           onRevoke={() => void disconnect()}
         />
       )}

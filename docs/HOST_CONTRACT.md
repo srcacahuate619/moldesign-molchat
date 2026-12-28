@@ -165,10 +165,16 @@ No hay respuesta: son enlaces, no operaciones.
 
 ## Lo que el anfitrión no debe hacer
 
-- **No decidir por la persona.** Una acción que requiere confirmación (guardar en Moldex, pedir un vídeo, acoplar con
-  cómputo pesado) la confirma la persona en una tarjeta; el anfitrión sólo ejecuta lo que ya se confirmó. La única
-  excepción es el plan de iteración aprobado de una vez, cuyo clic queda ligado al hash SHA-256 del plan:
-  [`ITERACION_DE_MOLECULAS.md`](ITERACION_DE_MOLECULAS.md).
+- **No decidir por la persona sin su autorización explícita en el anfitrión.** Por defecto (`Pedir revisión`), toda acción
+  mutante exige confirmación explícita en una tarjeta fuera del iframe. Las dos únicas excepciones autorizadas por la
+  persona son:
+  1. El plan de iteración aprobado de una vez, cuyo clic queda ligado al hash SHA-256 del plan:
+     [`ITERACION_DE_MOLECULAS.md`](ITERACION_DE_MOLECULAS.md).
+  2. **Modo de ejecución `Turbo (Automático)` (`DEC-03`, 2026-12-28):** la persona puede elegir explícitamente desde el
+     selector de permisos (y confirmar fuera del iframe en `MolChatHostMount`) ejecutar acciones no destructivas sin
+     confirmarlas una por una, con revocación inmediata en 1 clic (`Volver a Pedir revisión`). El modo `Turbo` **nunca**
+     puede ser activado por el modelo ni por el iframe sin confirmación en el anfitrión, y **nunca** omite `MOLDESIGN_OFFLINE=1`,
+     permisos de red externa (`red.py`), borrados destructivos, `fuente_declarada`, `cofactors_whitelist` ni `409 SITIO_NO_DETECTADO`.
 - **No contestar con más de lo que se pidió.** Los esquemas son cerrados a propósito: un campo desconocido en una
   respuesta es una respuesta rechazada.
 - **No devolver rutas, sesiones ni secretos** en ningún campo.

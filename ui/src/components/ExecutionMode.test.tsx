@@ -1,0 +1,70 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { strings, type StringKey } from "../lib/i18n";
+import Chat from "./Chat";
+import Settings from "./Settings";
+
+const dict = strings("es");
+const t = (key: StringKey) => dict[key];
+
+vi.mock("../lib/api", async () => {
+  const real = await vi.importActual<typeof import("../lib/api")>("../lib/api");
+  return {
+    ...real,
+    api: {
+      ...real.api,
+      pubchemPermission: vi.fn(async () => ({ authorized: false, offline: false })),
+      networkPermission: vi.fn(async () => ({ authorized: false, offline: false })),
+      setPubchemPermission: vi.fn(async () => ({ authorized: true, offline: false })),
+      setNetworkPermission: vi.fn(async () => ({ authorized: true, offline: false })),
+    },
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("DEC-03: selector de permisos de ejecución en Chat y Ajustes", () => {
+  it("muestra el popover estilo Antigravity en el compositor del chat y solicita cambio de modo", () => {
+    const onRequest = vi.fn();
+    render(
+      <Chat
+        token="tok"
+        lang="es"
+        t={t}
+        executionMode="review"
+        onRequestExecutionMode={onRequest}
+        onSessionInvalid={() => {}}
+      />,
+    );
+    const trigger = screen.getByTestId("molchat-mode-trigger");
+    expect(trigger.textContent).toContain("Pedir revisión");
+    fireEvent.click(trigger);
+    const popover = screen.getByTestId("molchat-mode-popover");
+    expect(popover.textContent).toContain("Cada acción requiere aprobación.");
+    expect(popover.textContent).toContain("Nunca omite permisos de red externa");
+
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Turbo/i }));
+    expect(onRequest).toHaveBeenCalledWith("turbo");
+  });
+
+  it("refleja el modo de ejecución en Ajustes y permite cambiar entre Pedir revisión y Turbo", () => {
+    const onRequest = vi.fn();
+    render(
+      <Settings
+        token="tok"
+        t={t}
+        stt="none"
+        executionMode="turbo"
+        onRequestExecutionMode={onRequest}
+        onRevoke={() => {}}
+      />,
+    );
+    const select = screen.getByTestId("settings-execution-mode-select") as HTMLSelectElement;
+    expect(select.value).toBe("turbo");
+    fireEvent.change(select, { target: { value: "review" } });
+    expect(onRequest).toHaveBeenCalledWith("review");
+  });
+});

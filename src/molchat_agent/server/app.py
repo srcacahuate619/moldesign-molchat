@@ -42,7 +42,7 @@ from ..conversation.explain_evaluation import EXPLAIN_GUIDANCE, declared_limits,
 from ..conversation.lab_tools import (LAB_TOOLS_GUIDANCE, audit_case_preparation_tool,
                                       check_receptor_readiness_tool, check_runtime_resources_tool,
                                       get_run_receipt_tool, inspect_interactions_tool, inspect_sar_tool,
-                                      list_cases_tool, list_evaluations_tool)
+                                      list_cases_tool, list_evaluations_tool, search_external_receptors_tool)
 from ..conversation.analog_tools import validate_analog_candidates_tool
 from ..conversation.external_science import chembl_tool, pdb_lookup_tool
 from ..conversation.property_methods import property_difference_notes
@@ -50,7 +50,8 @@ from ..conversation.product_actions import (ACTIONS_GUIDANCE, Proposal, get_batc
                                             mask_unconfirmed_actions, molcy_photos_tool, molcy_video_status_tool,
                                             molcy_video_tool, new_proposal, outcome_text, proposal_answer,
                                             propose_batch_screening_tool, propose_dossier_export_tool,
-                                            propose_selectivity_panel_tool, run_proposal,
+                                            propose_external_receptor_import_tool, propose_selectivity_panel_tool,
+                                            propose_target_variant_tool, run_proposal,
                                             save_to_moldex_tool, view as proposal_view)
 from ..lang import current as current_lang, tr, using, valid as valid_lang
 from ..workflows.notebook import build_turn_notebook, now_iso, pdf_available, render_turn_markdown, render_turn_pdf
@@ -764,7 +765,10 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
     _NETWORK_DESTINATIONS = {
         "pubchem": "pubchem.ncbi.nlm.nih.gov",
         "chembl": "www.ebi.ac.uk",
+        "rcsb": "search.rcsb.org",
         "rcsb-datos": "data.rcsb.org",
+        "rcsb-archivos": "files.rcsb.org",
+        "alphafold": "alphafold.ebi.ac.uk",
     }
 
     async def _destination_permission(request: Request, service: str) -> JSONResponse:
@@ -1597,12 +1601,14 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         "Usa compute_properties cuando solicite un cálculo de MolDesign o una comparación explícita. "
         "Solo cuando el usuario pida comparar fuentes, llama a show_property_comparison después de obtener ambas. "
         "La interfaz solo resume datos estructurados de PubChem y acciones confirmadas, NO las tablas ni detalles de "
-        "inspect_sar, inspect_interactions, validate_analog_candidates, check_receptor_readiness, check_runtime_resources "
-        "ni list_evaluations: redacta SIEMPRE esos resultados explícitamente en tu mensaje (nunca digas «el análisis está arriba»). "
+        "análisis SAR, interacciones ligando-receptor, validación de análogos, preparación del receptor, recursos del equipo "
+        "ni listados de evaluaciones o anti-dianas: redacta SIEMPRE esos resultados explícitamente en tu mensaje (nunca digas «el análisis está arriba»). "
+        "En tus respuestas y botones sugeridos escribe SIEMPRE en lenguaje natural para el investigador; nunca menciones nombres "
+        "internos de herramientas ni claves técnicas en snake_case. "
         "Para PubChem y acciones confirmadas, responde sin repetir SMILES ni fuentes que ya muestra la tarjeta. Si una acción siguiente sería pertinente, usa "
         "suggest_next_actions para proponer entre cero y tres botones, sin ejecutar sus acciones. Escribe en cada "
-        "botón una petición breve y autónoma que el usuario pueda enviar tal cual, adaptada a su contexto; "
-        "sugiere solo capacidades disponibles o preguntas conceptuales útiles, nunca acciones ya completadas. "
+        "botón una petición breve y autónoma en lenguaje natural que el usuario pueda enviar tal cual, adaptada a su contexto; "
+        "sugiere solo capacidades disponibles o preguntas conceptuales útiles, nunca acciones ya completadas ni identificadores internos. "
         "Si llamas a suggest_next_actions después de consultar herramientas científicas, tu mensaje final DEBE "
         "incluir la respuesta científica completa con todos los datos y hallazgos obtenidos; nunca respondas únicamente "
         "mencionando los botones sugeridos. "
@@ -1861,12 +1867,16 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
 
     comparison_schema = {"type": "object", "properties": {"cid": {"type": "integer", "minimum": 1, "maximum": 999999999999}},
                          "required": ["cid"], "additionalProperties": False}
+    _INTERNAL_SNAKE_ID = re.compile(r"\b[a-z]{2,}_[a-z0-9_]{2,}\b")
+
     async def suggest_actions(args: dict[str, Any]) -> dict[str, Any]:
         eligible = historical_refs + refs if len(refs) <= 1 else []
         references_by_cid = {ref["cid"]: ref for ref in eligible if isinstance(ref.get("cid"), int)}
         accepted: list[dict[str, Any]] = []
         for action in args["actions"]:
             kind, text = action["kind"], action["text"].strip()
+            if not text or _INTERNAL_SNAKE_ID.search(text):
+                continue  # H2-06: never leak internal tool or field identifiers in user-facing chips
             suggestion: dict[str, Any] = {"kind": kind, "text": text}
             if kind in {"compare_with_moldesign", "verify_drawing"}:
                 cid = action.get("cid")
@@ -2068,9 +2078,13 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         tools.append(Tool(compare_tool.name, compare_tool.description, compare_tool.parameters, capture_comparison))
         action_bridge = state.bridge.with_token(token)
 
+        def _proposal_dedup_key(kind: str, spec: dict[str, Any]) -> str:
+            return f"{kind}:{json.dumps(spec, sort_keys=True, ensure_ascii=False, separators=(',', ':'))}"
+
         def propose(kind: str, spec: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any] | None:
-            if any(item.kind == kind for item in new_proposals):
-                return None  # one card per action and turn; asking twice is not two confirmations
+            dedup_key = _proposal_dedup_key(kind, spec)
+            if any(_proposal_dedup_key(item.kind, item.spec) == dedup_key for item in new_proposals):
+                return None  # H2-05a: exact duplicate in the same turn; distinct specs (e.g. PDF + ZIP) coexist
             proposal = new_proposal(state.proposals, owner, conv_id, kind, spec, summary)
             if proposal is None:
                 return None
@@ -2082,7 +2096,9 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                       molcy_video_status_tool(action_bridge),
                       propose_selectivity_panel_tool(action_bridge, propose),
                       propose_batch_screening_tool(action_bridge, propose),
-                      propose_dossier_export_tool(action_bridge, propose)])
+                      propose_dossier_export_tool(action_bridge, propose),
+                      propose_target_variant_tool(action_bridge, propose),
+                      propose_external_receptor_import_tool(action_bridge, propose)])
 
         def wrap_numeric_tool(inner: Tool, *, ep_class: str = "dato persistido",
                               label_fn: Any = None, values_fn: Any = None) -> Tool:
@@ -2151,6 +2167,13 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                 "sección": str((r.get("catalog") or {}).get("seccion_catalogo") or "no declarada"),
                 "preflight": str((r.get("preflight") or {}).get("overall_status") or "no_evaluado"),
             },
+        ))
+        ext_search_tool = search_external_receptors_tool(action_bridge)
+        tools.append(wrap_numeric_tool(
+            ext_search_tool,
+            ep_class="referencia externa",
+            label_fn=lambda a, r: f"RCSB «{str(a.get('query') or '')[:32]}» ({r.get('total', 0)})",
+            values_fn=lambda r: {"resultados": str(r.get("total", 0))},
         ))
         prep_audit_tool = audit_case_preparation_tool(action_bridge)
         tools.append(wrap_numeric_tool(
@@ -2304,7 +2327,23 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         if not case_status or case_status.get("status") != "created":
             answer = _mask_unconfirmed_case_claims(answer)
         # The model proposes; the person confirms. Nothing it says in this turn can be a done deed.
-        answer = proposal_answer(new_proposals) if new_proposals else mask_unconfirmed_actions(answer)
+        _PROPOSAL_ONLY_TOOLS = {
+            "save_to_moldex", "request_molcy_video", "request_molcy_photos",
+            "propose_selectivity_panel", "propose_batch_screening", "propose_dossier_export",
+            "propose_target_variant", "propose_external_receptor_import", "suggest_next_actions",
+        }
+        if new_proposals:
+            header = proposal_answer(new_proposals)
+            # H2-05b: preserve informative read-only output (e.g. anti-targets, SAR, audit) beneath
+            # the non-negotiable host frame, passed through strict action masking + numeric verification.
+            ran_informational = bool(evidence) or any(
+                step.get("tool") not in _PROPOSAL_ONLY_TOOLS and step.get("status") == "ok"
+                for step in trace
+            )
+            body = mask_unconfirmed_actions(answer.strip(), strict=True) if (ran_informational and answer.strip()) else ""
+            answer = f"{header}\n\n{body}" if body else header
+        else:
+            answer = mask_unconfirmed_actions(answer)
         if new_workflows:
             answer = workflow_answer(new_workflows[0])
         linked_cids = {item.get("structure", {}).get("pubchem_cid") for item in evidence}

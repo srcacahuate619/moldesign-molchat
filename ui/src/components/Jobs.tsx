@@ -8,6 +8,7 @@ import {
 } from "../lib/api";
 import { linksForReport, postToHost } from "../lib/deeplinks";
 import type { StringKey } from "../lib/i18n";
+import { STEP_LABELS, TOOL_LABELS } from "../lib/toolLabels";
 import { ChevronIcon, ExternalIcon, TrashIcon } from "./Icons";
 
 interface ExecutionView {
@@ -29,7 +30,7 @@ const TERMINAL = new Set([
   "cancelled",
 ]);
 
-const OK_STEP_STATUS = new Set(["ok", "created", "applied", "exists", "started", "match"]);
+const OK_STEP_STATUS = new Set(["ok", "created", "applied", "exists", "already_selected", "already_saved", "started", "match"]);
 const BAD_STEP_STATUS = new Set([
   "failed",
   "error",
@@ -39,67 +40,6 @@ const BAD_STEP_STATUS = new Set([
   "unavailable",
   "not_found",
 ]);
-
-const STEP_LABELS: Record<string, StringKey> = {
-  ok: "jobs.stepOk",
-  created: "jobs.stepCreated",
-  applied: "jobs.stepApplied",
-  exists: "jobs.stepExists",
-  started: "jobs.stepEvaluationStarted",
-  started_unregistered: "jobs.stepEvaluationUnregistered",
-  not_found: "jobs.stepNotFound",
-  unavailable: "jobs.stepUnavailable",
-  permission_denied: "jobs.stepDenied",
-  invalid: "jobs.stepInvalid",
-  invalid_smiles: "jobs.stepInvalid",
-  ambiguous: "jobs.stepAmbiguous",
-  busy: "jobs.stepBusy",
-  failed: "jobs.stepFailed",
-  error: "jobs.stepFailed",
-  unknown: "jobs.stepUnknown",
-  running: "jobs.stepRunning",
-  match: "jobs.structureMatch",
-  match_stereo_unspecified: "jobs.structureUnspecified",
-  different_stereochemistry: "jobs.structureStereoDiffers",
-  different_structure: "jobs.structureDiffers",
-  changed: "jobs.structureChanged",
-  unverifiable: "jobs.structureUnverifiable",
-  no_reference: "jobs.noReference",
-  not_ready: "jobs.editorNotReady",
-  too_large: "jobs.editorTooLarge",
-  read_limit: "jobs.editorReadLimit",
-};
-
-const TOOL_LABELS: Record<string, StringKey> = {
-  create_case: "history.tool.create_case",
-  search_receptors: "history.tool.search_receptors",
-  pubchem_lookup: "history.tool.pubchem_lookup",
-  load_case_smiles: "history.tool.load_case_smiles",
-  assign_case_receptor: "history.tool.assign_case_receptor",
-  evaluate_case: "history.tool.evaluate_case",
-  compute_properties: "history.tool.compute_properties",
-  evaluation_status: "history.tool.evaluation_status",
-  list_cases: "history.tool.list_cases",
-  list_evaluations: "history.tool.list_evaluations",
-  get_run_receipt: "history.tool.get_run_receipt",
-  inspect_interactions: "history.tool.inspect_interactions",
-  check_receptor_readiness: "history.tool.check_receptor_readiness",
-  inspect_sar: "history.tool.inspect_sar",
-  validate_analog_candidates: "history.tool.validate_analog_candidates",
-  list_anti_targets: "history.tool.list_anti_targets",
-  propose_selectivity_panel: "history.tool.propose_selectivity_panel",
-  propose_batch_screening: "history.tool.propose_batch_screening",
-  get_batch_status: "history.tool.get_batch_status",
-  propose_dossier_export: "history.tool.propose_dossier_export",
-  chembl_lookup: "history.tool.chembl_lookup",
-  pdb_lookup: "history.tool.pdb_lookup",
-  check_runtime_resources: "history.tool.check_runtime_resources",
-  compare_poses: "history.tool.compare_poses",
-  explain_evaluation: "history.tool.explain_evaluation",
-  propose_iteration: "history.tool.propose_iteration",
-  save_to_moldex: "history.tool.save_to_moldex",
-  request_molcy_video: "history.tool.request_molcy_video",
-};
 
 type StepChunk =
   | { kind: "single"; step: HarnessStep; index: number }

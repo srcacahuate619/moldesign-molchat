@@ -51,17 +51,29 @@ def _text(value: Any, limit: int) -> str | None:
 
 def _condition(result: dict[str, Any]) -> dict[str, Any]:
     protocol = result.get("docking_protocol") if isinstance(result.get("docking_protocol"), dict) else {}
+    prov = protocol.get("execution_provenance") if isinstance(protocol.get("execution_provenance"), dict) else {}
+    catalogo = result.get("catalogo") if isinstance(result.get("catalogo"), dict) else {}
     condition: dict[str, Any] = {}
-    if (engine := _text(protocol.get("engine"), 40)):
+    engine = _text(result.get("engine_efectivo") or prov.get("engine") or protocol.get("engine"), 40)
+    if engine:
         condition["engine"] = engine
     if (version := _text(result.get("vina_version"), 40)):
         condition["vina_version"] = version
-    for key in ("exhaustiveness", "num_poses"):
-        if type(protocol.get(key)) is int:
-            condition[key] = protocol[key]
+    exh = result.get("exhaustiveness_efectiva") if type(result.get("exhaustiveness_efectiva")) is int else protocol.get("exhaustiveness")
+    if type(exh) is int:
+        condition["exhaustiveness"] = exh
+    nposes = result.get("num_poses_solicitadas") if type(result.get("num_poses_solicitadas")) is int else protocol.get("num_poses")
+    if type(nposes) is int:
+        condition["num_poses"] = nposes
     seed = result.get("vina_random_seed") if type(result.get("vina_random_seed")) is int else protocol.get("seed")
     if type(seed) is int:
         condition["seed"] = seed
+    for box_key in ("grid_center", "grid_size"):
+        box_val = protocol.get(box_key) or prov.get(box_key)
+        if isinstance(box_val, list) and len(box_val) == 3 and all(_number(v) is not None for v in box_val):
+            condition[box_key] = [round(float(v), 3) for v in box_val]
+    if isinstance(catalogo.get("difiere_en"), list) and catalogo["difiere_en"]:
+        condition["seal_differs_in"] = [str(item)[:60] for item in catalogo["difiere_en"][:8]]
     if (name := _text(result.get("target_name"), 120)):
         condition["receptor"] = name
     return condition

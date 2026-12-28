@@ -83,7 +83,15 @@ export type TimelineStep = "case" | "receptor" | "molecules" | "moldex" | "video
 /** An action the model proposed and the person has not confirmed. Never carries a path or a session. */
 export interface ActionProposal {
   id: string;
-  kind: "save_moldex" | "molcy_video" | "molcy_photos" | "selectivity_panel" | "batch_screening" | "export_dossier";
+  kind:
+    | "save_moldex"
+    | "molcy_video"
+    | "molcy_photos"
+    | "selectivity_panel"
+    | "batch_screening"
+    | "export_dossier"
+    | "target_variant"
+    | "import_external_receptor";
   title: string;
   lines: string[];
   saves_first?: boolean;
@@ -240,9 +248,16 @@ export const api = {
     request(t, `/v1/saved-plans/${encodeURIComponent(id)}`, { method: "DELETE" }),
   pubchemPermission: (t: string) => request(t, "/v1/pubchem/permission") as Promise<{ authorized: boolean; offline: boolean }>,
   setPubchemPermission: (t: string, grant: boolean) => request(t, "/v1/pubchem/permission", { method: grant ? "POST" : "DELETE" }) as Promise<{ authorized: boolean; offline: boolean }>,
-  networkPermission: (t: string, service: "pubchem" | "chembl" | "rcsb-datos") =>
+  networkPermission: (
+    t: string,
+    service: "pubchem" | "chembl" | "rcsb" | "rcsb-datos" | "rcsb-archivos" | "alphafold",
+  ) =>
     request(t, `/v1/network/permissions/${encodeURIComponent(service)}`) as Promise<{ authorized: boolean; offline: boolean }>,
-  setNetworkPermission: (t: string, service: "pubchem" | "chembl" | "rcsb-datos", grant: boolean) =>
+  setNetworkPermission: (
+    t: string,
+    service: "pubchem" | "chembl" | "rcsb" | "rcsb-datos" | "rcsb-archivos" | "alphafold",
+    grant: boolean,
+  ) =>
     request(t, `/v1/network/permissions/${encodeURIComponent(service)}`, { method: grant ? "POST" : "DELETE" }) as Promise<{ authorized: boolean; offline: boolean }>,
   selectPubchem: (t: string, conversation: string, cid: number) =>
     postJson(t, `/v1/conversations/${encodeURIComponent(conversation)}/pubchem-selection`, { cid }) as Promise<{ text: string }>,

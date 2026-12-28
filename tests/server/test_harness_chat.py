@@ -49,6 +49,7 @@ async def test_chat_uses_direct_pubchem_and_resumes_selection(tmp_path, monkeypa
                 "list_anti_targets", "propose_selectivity_panel", "propose_batch_screening",
                 "get_batch_status", "propose_dossier_export", "check_runtime_resources",
                 "chembl_lookup", "pdb_lookup",
+                "propose_target_variant", "search_external_receptors", "propose_external_receptor_import",
             }
             return {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function",
                     "function": {"name": "pubchem_lookup", "arguments": '{"name":"ibuprofeno"}'}}]}

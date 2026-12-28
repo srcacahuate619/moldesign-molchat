@@ -30,6 +30,11 @@ from molchat_agent.conversation.intents import classify, smiles_plausible
     ("que es la afinidad de union?", "conceptual"),
     # I: invalid / edges
     ("calcula propiedades de KILLMEnow", "invalid_smiles"),
+    ("calcula propiedades de EstoNoEsUnSmiles!!", "invalid_smiles"),
+    ("C1CCC(roto", "invalid_smiles"),
+    ("Busca datos experimentales Ki e IC50 en ChEMBL para tetrabenazina", "unknown"),
+    ("Consulta metadatos experimentales en RCSB PDB para 1M17", "unknown"),
+    ("Hola MolChat, quiero empezar un docking", "unknown"),
     ("zzzzzzzz", "unknown"),  # lowercase: not even SMILES-shaped
     ("", "unknown"),
     ("CCCCCCCCCCCCCCCCCCCCCCCCCCCC", "chemical"),  # plausible alkane
