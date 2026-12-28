@@ -19,6 +19,19 @@ const KINDS = [
   "import_external_receptor",
 ];
 
+// Explicit allowlist of non-destructive proposal kinds eligible for Turbo auto-confirm (DEC-03).
+// Any future destructive kind stays outside this set and still requires manual confirmation.
+const TURBO_AUTO_KINDS = new Set<string>([
+  "save_moldex",
+  "molcy_video",
+  "molcy_photos",
+  "selectivity_panel",
+  "batch_screening",
+  "export_dossier",
+  "target_variant",
+  "import_external_receptor",
+]);
+
 /** Keep only well-formed proposals: the card renders what the sidecar says, so it checks the shape first. */
 export function validProposals(value: unknown): ActionProposal[] {
   if (!Array.isArray(value)) return [];
@@ -80,20 +93,26 @@ export default function ActionProposalCard({
       const resolution = decision === "confirm"
         ? await api.confirmAction(token, proposal.id)
         : await api.cancelAction(token, proposal.id);
-      settle(resolution.state, resolution.outcome);
+      const nextState: "done" | "cancelled" = resolution.state === "cancelled" ? "cancelled" : "done";
+      settle(nextState, resolution.outcome);
     } catch (err) {
       fail(err);
     }
   };
 
-  // DEC-03: when the host explicitly authorized Turbo mode, auto-confirm non-destructive proposals once.
+  // DEC-03: when the host explicitly authorized Turbo mode, auto-confirm allowlisted non-destructive proposals once.
   // Backend hard gates (MOLDESIGN_OFFLINE=1, red.py, 409 SITIO_NO_DETECTADO) still run on every execution.
   useEffect(() => {
-    if (executionMode === "turbo" && phase === "pending" && !autoTriggered.current) {
+    if (
+      executionMode === "turbo"
+      && phase === "pending"
+      && TURBO_AUTO_KINDS.has(proposal.kind)
+      && !autoTriggered.current
+    ) {
       autoTriggered.current = true;
       void run("confirm");
     }
-  }, [executionMode, phase]);
+  }, [executionMode, phase, proposal.kind]);
 
   const done = outcome !== null && ["started", "saved", "completed", "exported", "created", "imported"].includes(outcome.status);
   const jobId = outcome?.status === "started" && typeof outcome.job_id === "string" ? outcome.job_id : null;
@@ -120,8 +139,9 @@ export default function ActionProposalCard({
       setProblem(t("action.unreachable"));
     }
   };
+  const groupLabel = phase === "done" || phase === "cancelled" ? proposal.title : t("action.group");
   return (
-    <div className="action-card" role="group" aria-label={t("action.group")} data-phase={phase}>
+    <div className="action-card" role="group" aria-label={groupLabel} data-phase={phase}>
       <p className="action-title"><strong>{proposal.title}</strong></p>
       <ul>{proposal.lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
       {phase === "pending" || phase === "running" ? (

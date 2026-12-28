@@ -173,3 +173,35 @@ async def test_invalid_id_missing_session_and_mismatched_answer_abstain():
     tool, client = tool_for(host, token=None)
     async with client:
         assert (await tool.execute({"task_id": "t-6"}))["status"] == "unavailable"
+
+
+def test_posebusters_summary_counts_spanish_estado_pasa_and_picks_rank1():
+    from molchat_agent.conversation.explain_evaluation import build_evaluation_facts
+
+    job = {
+        "status": "SUCCESS",
+        "result": {
+            "affinity_kcal": -9.58,
+            "structural_evidence": {
+                "stage_status": "passed",
+                "validation_engine": "posebusters:0.6.1:dock",
+                "poses_evaluated": 2,
+                "poses_produced": 9,
+                "poses": [
+                    {"rank": 2, "status": "passed", "checks": [{"check": "bond_lengths", "estado": "FALLA"}]},
+                    {
+                        "rank": 1,
+                        "status": "passed",
+                        "checks": [
+                            {"check": "bond_lengths", "estado": "PASA"},
+                            {"check": "bond_angles", "estado": "PASA"},
+                            {"check": "internal_steric_clash", "estado": "PASA"},
+                        ],
+                    },
+                ],
+            },
+        },
+    }
+    facts = build_evaluation_facts("t-pb", job)
+    assert facts["posebusters"]["poses_passed"] == 2
+    assert facts["posebusters"]["top1_checks"] == "3/3"

@@ -1231,7 +1231,7 @@ async def prepare_target_variant(bridge: MolDesignBridge, args: dict[str, Any]) 
     if args.get("grid_size") is not None and size is None:
         return {"status": "invalid", "message": "grid_size debe ser [sx, sy, sz] entre 5 y 60 Å."}
 
-    code, targets = await _http(bridge, "GET", "/targets")
+    code, targets = await _http(bridge, "GET", "/targets/")
     if code != 200 or not isinstance(targets, list):
         return {"status": "unavailable", "message": "No se pudo consultar el catálogo de receptores en MolDesign."}
     parent = next(
@@ -1296,15 +1296,22 @@ def propose_target_variant_tool(bridge: MolDesignBridge, propose: Propose) -> To
             return {"status": "busy", "message": "Ya hay una propuesta idéntica en este turno o demasiadas pendientes."}
         return _awaiting(proposal, prepared["summary"])
 
-    triple = {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
+    center_triple = {
+        "type": "array", "minItems": 3, "maxItems": 3,
+        "items": {"type": "number", "minimum": -5000.0, "maximum": 5000.0},
+    }
+    size_triple = {
+        "type": "array", "minItems": 3, "maxItems": 3,
+        "items": {"type": "number", "minimum": 5.0, "maximum": 60.0},
+    }
     schema = {
         "type": "object",
         "properties": {
             "parent_pdb_id": {"type": "string", "minLength": 3, "maxLength": 32},
             "name": {"type": "string", "minLength": 2, "maxLength": 120},
             "chain_id": {"type": "string", "minLength": 1, "maxLength": 4},
-            "grid_center": triple,
-            "grid_size": triple,
+            "grid_center": center_triple,
+            "grid_size": size_triple,
         },
         "required": ["parent_pdb_id", "name"],
         "additionalProperties": False,
@@ -1423,7 +1430,14 @@ def propose_external_receptor_import_tool(bridge: MolDesignBridge, propose: Prop
             return {"status": "busy", "message": "Ya hay una propuesta idéntica en este turno o demasiadas pendientes."}
         return _awaiting(proposal, prepared["summary"])
 
-    triple = {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
+    center_triple = {
+        "type": "array", "minItems": 3, "maxItems": 3,
+        "items": {"type": "number", "minimum": -5000.0, "maximum": 5000.0},
+    }
+    size_triple = {
+        "type": "array", "minItems": 3, "maxItems": 3,
+        "items": {"type": "number", "minimum": 5.0, "maximum": 60.0},
+    }
     schema = {
         "type": "object",
         "properties": {
@@ -1431,8 +1445,8 @@ def propose_external_receptor_import_tool(bridge: MolDesignBridge, propose: Prop
             "identifier": {"type": "string", "minLength": 4, "maxLength": 20},
             "name": {"type": "string", "maxLength": 120},
             "chain_id": {"type": "string", "minLength": 1, "maxLength": 4},
-            "grid_center": triple,
-            "grid_size": triple,
+            "grid_center": center_triple,
+            "grid_size": size_triple,
         },
         "required": ["source", "identifier"],
         "additionalProperties": False,

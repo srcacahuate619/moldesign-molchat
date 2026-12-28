@@ -107,7 +107,7 @@ def _calibration(result: dict[str, Any]) -> dict[str, Any]:
         (catalogo is not None and catalogo.get("aplica_a_esta_corrida") is False and catalogo.get("seccion") == "verificado")
         or (bool(run_sha) and bool(valid_shas) and run_sha not in valid_shas)
     )
-    if seal_mismatch and entry["level"] == "calibrado":
+    if seal_mismatch:
         entry["applies_to_this_run"] = False
         mismatch_note = (
             "El receptor es Verificado, pero esta corrida usó otro receptor preparado o parámetros distintos: "
@@ -167,16 +167,30 @@ def _posebusters_summary(result: dict[str, Any]) -> dict[str, Any] | None:
         poses = se.get("poses") if isinstance(se.get("poses"), list) else []
         poses_eval = se.get("poses_evaluated") if type(se.get("poses_evaluated")) is int else (len(poses) if poses else None)
         poses_prod = se.get("poses_produced") if type(se.get("poses_produced")) is int else None
-        passed_poses = sum(1 for p in poses if isinstance(p, dict) and p.get("status") in {"passed", "pass", "ok"})
-        failed_poses = sum(1 for p in poses if isinstance(p, dict) and p.get("status") in {"failed", "fail"})
+        status_poses = [p for p in poses if isinstance(p, dict) and isinstance(p.get("status"), str) and p["status"].strip()]
+        passed_poses = sum(1 for p in status_poses if p["status"].strip().lower() in {"passed", "pass", "ok", "pasa"})
+        failed_poses = sum(1 for p in status_poses if p["status"].strip().lower() in {"failed", "fail", "falla"})
+        top1_pose = next(
+            (p for p in poses if isinstance(p, dict) and (p.get("rank") == 1 or p.get("pose_rank") == 1)),
+            poses[0] if poses and isinstance(poses[0], dict) else None,
+        )
         top1_checks = None
-        if poses and isinstance(poses[0], dict):
-            checks = poses[0].get("checks")
+        if isinstance(top1_pose, dict):
+            checks = top1_pose.get("checks")
             if isinstance(checks, dict) and checks:
-                ok_c = sum(1 for v in checks.values() if v is True)
+                ok_c = sum(
+                    1 for v in checks.values()
+                    if v is True or (isinstance(v, str) and v.strip().lower() in {"pasa", "passed", "pass", "ok"})
+                )
                 top1_checks = f"{ok_c}/{len(checks)}"
             elif isinstance(checks, list) and checks:
-                ok_c = sum(1 for c in checks if isinstance(c, dict) and c.get("passed") is True)
+                ok_c = sum(
+                    1 for c in checks
+                    if isinstance(c, dict) and (
+                        c.get("passed") is True
+                        or str(c.get("estado") or c.get("status") or "").strip().lower() in {"pasa", "passed", "pass", "ok"}
+                    )
+                )
                 top1_checks = f"{ok_c}/{len(checks)}"
         if stage or engine or poses_eval is not None:
             summary: dict[str, Any] = {}
@@ -188,7 +202,7 @@ def _posebusters_summary(result: dict[str, Any]) -> dict[str, Any] | None:
                 summary["poses_evaluated"] = poses_eval
             if poses_prod is not None:
                 summary["poses_produced"] = poses_prod
-            if poses:
+            if status_poses:
                 summary["poses_passed"] = passed_poses
                 summary["poses_failed"] = failed_poses
             if top1_checks:

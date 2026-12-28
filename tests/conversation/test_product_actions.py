@@ -312,3 +312,38 @@ def test_the_tools_ask_for_what_the_person_must_decide_and_nothing_else():
     assert set(required) == {"task_id", "scene", "format"}
     properties = pa.molcy_video_tool(bridge_for()[0], proposer([])).parameters["properties"]
     assert not {"cierre", "closing", "dispositivo", "device", "motor", "engine", "salida", "cpu"} & set(properties)
+
+
+@pytest.mark.asyncio
+async def test_target_variant_and_external_import_box_schemas_pass_tool_loop_validator():
+    import json
+    from molchat_agent.conversation.tool_loop import _arguments
+
+    seen_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        if request.method == "GET" and request.url.path == "/targets/":
+            return httpx.Response(200, json=[{"pdb_id": "8T69", "name": "Human VMAT2", "chain": "A"}])
+        return httpx.Response(307, headers={"location": "/targets/"})
+
+    bridge, client, _ = bridge_for(FakeMolDesign(), handler)
+    proposals: list[dict] = []
+    v_tool = pa.propose_target_variant_tool(bridge, proposer(proposals))
+    imp_tool = pa.propose_external_receptor_import_tool(bridge, proposer(proposals))
+
+    # Both grid_center and grid_size must pass tool_loop._arguments strict numeric minimum/maximum validation.
+    v_args = _arguments(
+        json.dumps({"parent_pdb_id": "8T69", "name": "8T69 QA Variante", "chain_id": "A", "grid_size": [22, 22, 22], "grid_center": [10.5, -2.0, 4.25]}),
+        v_tool.parameters,
+    )
+    imp_args = _arguments(
+        json.dumps({"source": "alphafold", "identifier": "P08908", "grid_center": [1.0, 2.0, 3.0], "grid_size": [20, 20, 20]}),
+        imp_tool.parameters,
+    )
+    async with client:
+        v_res = await v_tool.execute(v_args)
+        imp_res = await imp_tool.execute(imp_args)
+    assert seen_paths == ["/targets/"]
+    assert v_res["status"] == "awaiting_confirmation"
+    assert imp_res["status"] == "awaiting_confirmation"
