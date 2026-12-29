@@ -31,7 +31,7 @@ describe("DEC-03: selector de permisos de ejecución en Chat y Ajustes", () => {
     const onRequest = vi.fn();
     render(
       <Chat
-        token="tok"
+        token="test-tok"
         lang="es"
         t={t}
         executionMode="review"
@@ -54,7 +54,7 @@ describe("DEC-03: selector de permisos de ejecución en Chat y Ajustes", () => {
     const onRequest = vi.fn();
     render(
       <Settings
-        token="tok"
+        token="test-tok"
         t={t}
         stt="none"
         executionMode="turbo"

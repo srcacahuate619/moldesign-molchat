@@ -1129,3 +1129,12 @@ MolDesign es por API HTTP, no por copia de código.
 - Transformación: envía las sondas a un sidecar en marcha y clasifica respuestas, abstenciones y fallos.
 - Licencia resultante: GPL-3.0-or-later
 - Tests: ejecución manual; no forma parte de la suite.
+
+### tests/test_qa_p0_p1_fixes.py, tests/test_ronda2_fixes.py
+
+- Origen: pruebas nuevas en MolChat (2026-12-26/28) de regresión para las rondas de QA 1.0.4 (propiedades QED/Lipinski, SMILES no verificados, auditoría de preparación de caso, fotos de Molcy, importación externa y variantes de receptor).
+- Commit de MolDesign: N/A; MolChat usa el contrato HTTP del backend sin copiar su implementación.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: cobertura de regresión con transporte mock de httpx sobre contratos HTTP y herramientas del sidecar.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/test_qa_p0_p1_fixes.py, tests/test_ronda2_fixes.py

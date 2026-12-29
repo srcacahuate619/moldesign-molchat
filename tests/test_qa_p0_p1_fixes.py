@@ -13,7 +13,7 @@ from molchat_agent.conversation.tools import PlatformBackend
 
 def _bridge_for(handler) -> MolDesignBridge:
     client = httpx.AsyncClient(base_url="http://127.0.0.1:18010", transport=httpx.MockTransport(handler))
-    return MolDesignBridge(base_url="http://127.0.0.1:18010", client=client, token="tok")
+    return MolDesignBridge(base_url="http://127.0.0.1:18010", client=client, token="test-tok")
 
 
 @pytest.mark.asyncio

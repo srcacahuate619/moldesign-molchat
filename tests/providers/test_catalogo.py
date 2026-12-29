@@ -85,6 +85,6 @@ def test_vercel_ai_gateway_esta_en_el_catalogo():
     assert entrada.host == "ai-gateway.vercel.sh"
     assert entrada.base_url == "https://ai-gateway.vercel.sh/v1"
     assert entrada.remoto and entrada.requiere_clave
-    proveedor = construir(entrada, api_key="vck_test_key_12345", modelo="deepseek/deepseek-v4.1-flash")
+    proveedor = construir(entrada, api_key="test-vck-key-12345", modelo="deepseek/deepseek-v4.1-flash")
     assert proveedor.config.base_url == "https://ai-gateway.vercel.sh/v1"
-    assert proveedor._headers()["Authorization"] == "Bearer vck_test_key_12345"
+    assert proveedor._headers()["Authorization"] == "Bearer test-vck-key-12345"

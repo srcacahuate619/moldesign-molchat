@@ -214,7 +214,7 @@ async def test_hydrogen_b_bug02_audit_case_preparation_lee_requisitos_reales():
         return httpx.Response(404)
 
     async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", transport=httpx.MockTransport(handler)) as client:
-        bridge = MolDesignBridge(client=client, token="tok")
+        bridge = MolDesignBridge(client=client, token="test-tok")
         tool = audit_case_preparation_tool(bridge)
         res = await tool.execute({"molecule_id": mid})
 
