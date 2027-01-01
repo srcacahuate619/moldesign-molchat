@@ -145,12 +145,14 @@ export default function Chat({
   const activeIdRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [dictating, setDictating] = useState(false);
+  const voicePrefixRef = useRef<string | null>(null);
+  const [voiceReset, setVoiceReset] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [activitySteps, setActivitySteps] = useState<ActivityStep[]>([]);
   const [activityStartedAt, setActivityStartedAt] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
   const [lastText, setLastText] = useState<string | null>(null);
-  const [pendingVoice, setPendingVoice] = useState<string | null>(null);
   const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
   const aborter = useRef<(() => void) | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
@@ -305,6 +307,10 @@ export default function Chat({
         setMessages((prev) => [...prev, { role: "user", content: trimmed, evidence: [], meta: "" }]);
       }
       setInput("");
+      // Sending ends any active dictation so its text never re-enters the next turn.
+      voicePrefixRef.current = null;
+      setDictating(false);
+      setVoiceReset((n) => n + 1);
       setActivitySteps([]);
       setActivityStartedAt(Date.now());
       setStatus(t("chat.thinking"));
@@ -862,39 +868,8 @@ export default function Chat({
             )}
           </p>
         )}
-        {pendingVoice !== null && (
-          <div className="plan-card" style={{ padding: 12 }} role="group" aria-label={t("voice.confirm")}>
-            <p className="muted" style={{ marginTop: 0 }}>{t("voice.confirm")}</p>
-            <p>
-              <textarea
-                rows={2}
-                value={pendingVoice}
-                onChange={(event) => setPendingVoice(event.target.value)}
-                aria-label={t("voice.confirm")}
-                style={{ width: "100%" }}
-              />
-            </p>
-            <div className="action-buttons">
-              <button
-                type="button"
-                className="btn-primary btn-sm"
-                onClick={() => {
-                  const text = pendingVoice;
-                  setPendingVoice(null);
-                  send(text);
-                }}
-                disabled={!pendingVoice.trim() || streaming}
-              >
-                {t("voice.send")}
-              </button>
-              <button type="button" className="btn-ghost btn-sm" onClick={() => setPendingVoice(null)}>
-                {t("voice.discard")}
-              </button>
-            </div>
-          </div>
-        )}
         <form
-          className="chat-input chat-input-column"
+          className={dictating ? "chat-input chat-input-column is-dictating" : "chat-input chat-input-column"}
           onSubmit={(event) => {
             event.preventDefault();
             toBottom();
@@ -902,19 +877,53 @@ export default function Chat({
           }}
         >
           <div className="chat-input-row">
-            {window.parent === window && (
-              <VoiceButton
-                token={token}
-                lang={lang}
-                t={t}
-                disabled={streaming}
-                onTranscript={(text) => setPendingVoice(text)}
-                onError={(message) => {
-                  setLastText(null);
-                  setError(message);
-                }}
-              />
-            )}
+            <VoiceButton
+              token={token}
+              lang={lang}
+              conversationId={activeIdRef.current}
+              t={t}
+              disabled={streaming}
+              resetSignal={voiceReset}
+              onRecordingStart={() => {
+                setError(null);
+                voicePrefixRef.current = input.trimEnd();
+                setDictating(true);
+              }}
+              onPartialTranscript={(liveText) => {
+                const prefix = voicePrefixRef.current ?? "";
+                const trimmed = liveText.trim();
+                const next = prefix && trimmed ? `${prefix} ${trimmed}` : trimmed || prefix;
+                setInput(next);
+                requestAnimationFrame(() => fitBox());
+              }}
+              onTranscript={(text) => {
+                setError(null);
+                const trimmed = text.trim();
+                const prefix = voicePrefixRef.current;
+                voicePrefixRef.current = null;
+                setDictating(false);
+                setInput((prev) => {
+                  if (prefix !== null) {
+                    return prefix && trimmed ? `${prefix} ${trimmed}` : trimmed || prefix;
+                  }
+                  return prev.trim() ? `${prev.trimEnd()} ${trimmed}` : trimmed;
+                });
+                requestAnimationFrame(() => {
+                  fitBox();
+                  box.current?.focus();
+                });
+              }}
+              onRecordingCancel={() => {
+                voicePrefixRef.current = null;
+                setDictating(false);
+              }}
+              onError={(message) => {
+                voicePrefixRef.current = null;
+                setDictating(false);
+                setLastText(null);
+                setError(message);
+              }}
+            />
             <label>
               <span className="visually-hidden">{t("chat.input")}</span>
               <textarea

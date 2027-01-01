@@ -23,6 +23,7 @@ def test_only_loopback_binds():
 def test_modo_host_no_usa_token_fijo_heredado(tmp_path, monkeypatch):
     # Una variable del entorno no debe sustituir la sesión de la cuenta activa.
     monkeypatch.setattr('molchat_agent.server.serve.faster_whisper_available', lambda: False)
+    monkeypatch.setattr('molchat_agent.server.serve.is_tinyasr_ready', lambda *_a, **_kw: False)
     config = MolChatConfig(host_secret='test-host-secret', moldesign_token='test-old-token',
                            memory_file=tmp_path / 'mem.db', exec_store=tmp_path / 'exec.db',
                            consents_file=tmp_path / 'consents.json')
@@ -31,7 +32,8 @@ def test_modo_host_no_usa_token_fijo_heredado(tmp_path, monkeypatch):
     assert served.state.stt is None
 
 
-def test_standalone_build_mints_a_verifiable_token(tmp_path):
+def test_standalone_build_mints_a_verifiable_token(tmp_path, monkeypatch):
+    monkeypatch.setattr("molchat_agent.server.serve.is_tinyasr_ready", lambda *_a, **_kw: False)
     served = build_server(MolChatConfig(
         memory_file=tmp_path / "mem.db", exec_store=tmp_path / "exec.db"))
     assert served.token is not None
@@ -43,12 +45,56 @@ def test_standalone_build_mints_a_verifiable_token(tmp_path):
     assert (served.state.stt is None) == (not faster_whisper_available())
 
 
+def test_tinyasr_selected_when_local_assets_exist(tmp_path, monkeypatch):
+    from molchat_agent.voice.tinyasr import TinyASRSTT
+
+    monkeypatch.setattr("molchat_agent.server.serve.is_tinyasr_ready", lambda *_a, **_kw: True)
+    monkeypatch.setattr("molchat_agent.server.serve.faster_whisper_available", lambda: False)
+    served = build_server(MolChatConfig(
+        memory_file=tmp_path / "mem.db",
+        exec_store=tmp_path / "exec.db",
+        tinyasr_dir=tmp_path / "tinyasr",
+    ))
+    assert isinstance(served.state.stt, TinyASRSTT)
+
+
 def test_hosted_build_uses_shared_secret_and_no_token(tmp_path):
     served = build_server(MolChatConfig(
         host_secret="test-host-secret",
         memory_file=tmp_path / "mem.db", exec_store=tmp_path / "exec.db"))
     assert served.token is None
     assert served.secret == b"test-host-secret"
+
+
+def test_hosted_mode_never_adds_faster_whisper(tmp_path, monkeypatch):
+    """The host owns speech recognition in hosted mode: faster-whisper would fetch its
+    weights from Hugging Face on first use without anyone asking. Standalone keeps it."""
+    created: list[object] = []
+
+    class _FakeLocalWhisper:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            created.append(self)
+
+    monkeypatch.setattr("molchat_agent.server.serve.LocalWhisperSTT", _FakeLocalWhisper)
+    monkeypatch.setattr("molchat_agent.server.serve.is_tinyasr_ready", lambda *_a, **_kw: False)
+    monkeypatch.setattr("molchat_agent.server.serve.faster_whisper_available", lambda: True)
+
+    hosted = build_server(MolChatConfig(
+        host_secret="test-host-secret",
+        memory_file=tmp_path / "mem.db", exec_store=tmp_path / "exec.db"))
+    assert hosted.state.stt is None
+    assert created == []
+
+    legacy_hosted = build_server(MolChatConfig(
+        moldesign_token="test-old-token",
+        memory_file=tmp_path / "mem2.db", exec_store=tmp_path / "exec2.db"))
+    assert legacy_hosted.state.stt is not None
+    assert created == []
+
+    standalone = build_server(MolChatConfig(
+        memory_file=tmp_path / "mem3.db", exec_store=tmp_path / "exec3.db"))
+    assert standalone.state.stt is not None
+    assert len(created) == 1
 
 
 def test_cloud_stt_selected_only_when_explicitly_enabled(tmp_path):

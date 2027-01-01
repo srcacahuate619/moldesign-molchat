@@ -6,28 +6,61 @@ import { strings } from "../lib/i18n";
 
 afterEach(cleanup);
 
-const { mockSupported, mockStart, mockToWav, mockTranscribe } = vi.hoisted(() => ({
+const {
+  mockSupported,
+  mockStart,
+  mockStartLive,
+  mockToWav,
+  mockTranscribe,
+  mockStreamStart,
+  mockStreamPush,
+  mockStreamFinish,
+  mockStreamCancel,
+} = vi.hoisted(() => ({
   mockSupported: vi.fn(),
   mockStart: vi.fn(),
+  mockStartLive: vi.fn(),
   mockToWav: vi.fn(),
   mockTranscribe: vi.fn(),
+  mockStreamStart: vi.fn(),
+  mockStreamPush: vi.fn(),
+  mockStreamFinish: vi.fn(),
+  mockStreamCancel: vi.fn(),
 }));
 
-vi.mock("../lib/voice", () => ({
-  isVoiceSupported: mockSupported,
-  startRecording: mockStart,
-  toWavMono16: mockToWav,
-}));
+vi.mock("../lib/voice", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../lib/voice")>();
+  return {
+    ...original,
+    isVoiceSupported: mockSupported,
+    startRecording: mockStart,
+    startLiveRecording: mockStartLive,
+    toWavMono16: mockToWav,
+  };
+});
 
 vi.mock("../lib/api", async (importOriginal) => {
   const original = await importOriginal<typeof import("../lib/api")>();
   return {
     ...original,
-    api: { ...original.api, transcribe: mockTranscribe },
+    api: {
+      ...original.api,
+      transcribe: mockTranscribe,
+      startTranscribeStream: mockStreamStart,
+      pushTranscribeChunk: mockStreamPush,
+      finishTranscribeStream: mockStreamFinish,
+      cancelTranscribeStream: mockStreamCancel,
+    },
   };
 });
 
-function renderButton(hooks: { onTranscript: (text: string) => void; onError: (m: string) => void }) {
+function renderButton(hooks: {
+  onTranscript: (text: string) => void;
+  onPartialTranscript?: (text: string) => void;
+  onRecordingStart?: () => void;
+  onRecordingCancel?: () => void;
+  onError: (m: string) => void;
+}) {
   return render(
     <VoiceButton
       token="test-token"
@@ -35,6 +68,9 @@ function renderButton(hooks: { onTranscript: (text: string) => void; onError: (m
       t={(key) => strings("es")[key]}
       disabled={false}
       onTranscript={hooks.onTranscript}
+      onPartialTranscript={hooks.onPartialTranscript}
+      onRecordingStart={hooks.onRecordingStart}
+      onRecordingCancel={hooks.onRecordingCancel}
       onError={hooks.onError}
     />,
   );
@@ -47,8 +83,57 @@ describe("VoiceButton", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("records, converts to WAV and hands the transcript for confirmation", async () => {
+  it("streams live partial transcripts while recording and finalizes on stop", async () => {
     mockSupported.mockReturnValue(true);
+    mockStreamStart.mockResolvedValue({ session_id: "sid-live-1", lang: "es" });
+    const holder: { emit?: (pcm: Int16Array) => void } = {};
+    const stopLive = vi.fn().mockResolvedValue(new Int16Array([1, 2]));
+    mockStartLive.mockImplementation(async (onChunk: (pcm: Int16Array) => void) => {
+      holder.emit = onChunk;
+      return { stop: stopLive };
+    });
+    mockStreamPush.mockResolvedValue({
+      text: "Abre MolChat",
+      raw_text: "abre molchat",
+      committed: "",
+      partial: "abre molchat",
+      lang: "es",
+      done: false,
+    });
+    mockStreamFinish.mockResolvedValue({
+      text: "Abre MolChat y evalúa ibuprofeno",
+      lang: "es",
+      done: true,
+    });
+    const onPartial = vi.fn();
+    const onTranscript = vi.fn();
+    const onStart = vi.fn();
+    renderButton({
+      onTranscript,
+      onPartialTranscript: onPartial,
+      onRecordingStart: onStart,
+      onError: () => {},
+    });
+
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "true"));
+    expect(onStart).toHaveBeenCalledTimes(1);
+
+    // Emit audio chunk BEFORE stopping: partial transcript must update live!
+    holder.emit?.(new Int16Array([100, -100, 200]));
+    await waitFor(() => expect(onPartial).toHaveBeenCalledWith("Abre MolChat"));
+    expect(onTranscript).not.toHaveBeenCalled();
+
+    // Stop recording -> final polished transcript delivered
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(onTranscript).toHaveBeenCalledWith("Abre MolChat y evalúa ibuprofeno"));
+    expect(stopLive).toHaveBeenCalledTimes(1);
+    expect(mockStreamFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to batch WAV when streaming is unavailable", async () => {
+    mockSupported.mockReturnValue(true);
+    mockStreamStart.mockRejectedValue(new Error("no stream"));
     const stop = vi.fn().mockResolvedValue(new Blob(["raw"], { type: "audio/webm" }));
     mockStart.mockResolvedValue({ stop });
     const wav = new Blob(["wav"], { type: "audio/wav" });
@@ -68,6 +153,7 @@ describe("VoiceButton", () => {
 
   it("reports recording failures without crashing", async () => {
     mockSupported.mockReturnValue(true);
+    mockStreamStart.mockRejectedValue(new Error("no stream"));
     mockStart.mockRejectedValue(new Error("sin micrófono"));
     const onError = vi.fn();
     renderButton({ onTranscript: () => {}, onError });
@@ -77,6 +163,7 @@ describe("VoiceButton", () => {
 
   it("reports empty transcription instead of offering an empty message", async () => {
     mockSupported.mockReturnValue(true);
+    mockStreamStart.mockRejectedValue(new Error("no stream"));
     mockStart.mockResolvedValue({ stop: vi.fn().mockResolvedValue(new Blob(["raw"])) });
     mockToWav.mockResolvedValue(new Blob(["wav"]));
     mockTranscribe.mockResolvedValue("");
@@ -92,6 +179,7 @@ describe("VoiceButton", () => {
 
   it("stops a recording when the trusted host closes the panel", async () => {
     mockSupported.mockReturnValue(true);
+    mockStreamStart.mockRejectedValue(new Error("no stream"));
     const stop = vi.fn().mockResolvedValue(new Blob(["raw"]));
     mockStart.mockResolvedValue({ stop });
     renderButton({ onTranscript: () => {}, onError: () => {} });

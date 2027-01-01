@@ -1,5 +1,14 @@
 # Procedencia — MolChat Agent
 
+### src/molchat_agent/voice/normalizer.py, src/molchat_agent/voice/tinyasr.py, src/molchat_agent/voice/postprocess.py, tests/voice/test_normalizer.py, tests/voice/test_tinyasr.py, tests/voice/test_postprocess.py
+
+- Origen: código nuevo de este repositorio para transcripción local offline con TinyASR y normalización fonética/IUPAC química v2.1.
+- Commit de MolDesign: N/A.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: nuevo subsistema de voz offline (`SpeechToText` + normalizador determinista + posproceso offline); los pesos del modelo TinyASR no se incluyen en el repositorio.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/voice/test_normalizer.py, tests/voice/test_tinyasr.py, tests/voice/test_postprocess.py.
+
 ### src/molchat_agent/conversation/tool_loop.py, src/molchat_agent/conversation/harness_tools.py, tests/conversation/test_tool_loop.py, tests/conversation/test_harness_tools.py, tests/server/test_harness_chat.py
 
 - Origen: código propio experimental de MolChat, commit 94605d715877f9de04814b42392772e2ec96297c, con ejecutores nuevos.

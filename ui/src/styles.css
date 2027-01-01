@@ -831,7 +831,19 @@ input, textarea { max-width: 100%; }
   place-items: center;
   border-radius: 10px;
 }
-.voice-button.recording { color: var(--danger); border-color: var(--danger); background: var(--danger-bg); }
+.voice-button.recording {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  animation: molchat-voice-pulse 1.4s ease-in-out infinite;
+}
+.chat-input.is-dictating {
+  border-color: var(--danger);
+}
+@keyframes molchat-voice-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.35); }
+  50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+}
 .send-button { color: var(--on-accent); background: var(--accent-fill); border-color: var(--accent-fill); }
 .send-button:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 

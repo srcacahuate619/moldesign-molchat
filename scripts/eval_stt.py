@@ -28,6 +28,8 @@ from molchat_agent.voice.local_whisper import (  # noqa: E402
     LocalWhisperSTT,
     faster_whisper_available,
 )
+from molchat_agent.voice.normalizer import load_default_normalizer  # noqa: E402
+from molchat_agent.voice.tinyasr import TinyASRSTT, is_tinyasr_ready  # noqa: E402
 
 SKIP = 3
 
@@ -45,26 +47,34 @@ async def main_async(args: argparse.Namespace) -> int:
     terms = json.loads(terms_file.read_text(encoding="utf-8"))
     config = load_config()
     backends = []
+    if is_tinyasr_ready(config.tinyasr_dir):
+        backends.append(TinyASRSTT(config.tinyasr_dir, beam=config.tinyasr_beam))
     if faster_whisper_available():
         backends.append(LocalWhisperSTT(config.whisper_model))
     if not backends:
-        print("SKIP: faster-whisper no instalado; nada que evaluar en local.")
+        print("SKIP: ni TinyASR ni faster-whisper disponibles; nada que evaluar en local.")
         return SKIP
     stt = backends[0] if len(backends) == 1 else ChainSTT(backends)
+    normalizer = load_default_normalizer()
     recalls: list[float] = []
-    for name, expected in sorted(terms.items()):
-        audio_file = audio_dir / f"{name}.{args.lang}.wav"
-        if not audio_file.is_file():
-            print(f"  {name}: sin audio, omitido")
-            continue
-        try:
-            text = await _transcribe(stt, audio_file.read_bytes(), args.lang)
-        except Exception as exc:
-            print(f"  {name}: ERROR {exc}")
-            return 1
-        score = score_transcript(expected, text)
-        recalls.append(score.recall)
-        print(f"  {name}: recall={score.recall:.2f} missed={list(score.missed)}")
+    try:
+        for name, expected in sorted(terms.items()):
+            audio_file = audio_dir / f"{name}.{args.lang}.wav"
+            if not audio_file.is_file():
+                print(f"  {name}: sin audio, omitido")
+                continue
+            try:
+                raw_text = await _transcribe(stt, audio_file.read_bytes(), args.lang)
+                text, _, _ = normalizer.normalize(raw_text, assume_domain=True)
+            except Exception as exc:
+                print(f"  {name}: ERROR {exc}")
+                return 1
+            score = score_transcript(expected, text)
+            recalls.append(score.recall)
+            print(f"  {name}: recall={score.recall:.2f} missed={list(score.missed)}")
+    finally:
+        if hasattr(stt, "aclose"):
+            await stt.aclose()
     if not recalls:
         print("SKIP: ningún caso evaluable.")
         return SKIP

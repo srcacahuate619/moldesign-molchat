@@ -65,7 +65,9 @@ from ..plan import Plan
 from ..providers.base import PlanContractError, ProviderDisabled, ProviderError
 from ..providers.registry import ConsentDenied
 from ..tools import PlanValidationError, capability, catalog
+from ..voice.postprocess import VoiceNormalizationResult, normalize_voice_text
 from ..voice.stt import AUDIO_LIMIT, LANGS, STTError
+from ..voice.tinyasr import TinyASRSTT
 from .auth import AuthError, Session, parse_bearer, verify
 from .events import SSE_HEADERS, encode_event
 from .executions import TERMINAL as EXEC_TERMINAL
@@ -179,9 +181,14 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         return JSONResponse({"status": "ok", "version": __version__, "contract": CONTRACT})
 
     async def version(_request: Request) -> JSONResponse:
+        stt_label = (
+            "local"
+            if _has_local_tinyasr(state.stt)
+            else ("platform" if state.hosted and state.bridge is not None else _stt_kind(state.stt))
+        )
         return JSONResponse({"molchat": __version__, "contract": CONTRACT,
                              "plan_schemas": ["/1", "/2"],
-                             "stt": "platform" if state.hosted and state.bridge is not None else _stt_kind(state.stt)})
+                             "stt": stt_label})
 
     async def get_catalog(request: Request) -> JSONResponse:
         await need_read(request)
@@ -1075,8 +1082,46 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         except Exception:  # noqa: BLE001
             return JSONResponse({"hosted": False, "active": None})
 
+    def _conversation_voice_terms(owner: str, conv_id: str | None) -> list[str]:
+        if not conv_id:
+            return []
+        conv = state.memory.get_conversation(conv_id, owner)
+        if conv is None:
+            return []
+        terms: list[str] = []
+        seen: set[str] = set()
+        for msg in conv.messages[-8:]:
+            content = str(msg.get("content") or "")
+            for tok in re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9-]{4,}", content):
+                key = tok.lower()
+                if key not in seen:
+                    seen.add(key)
+                    terms.append(tok)
+                    if len(terms) >= 32:
+                        return terms
+        return terms
+
+    def _postprocess_voice(
+        owner: str,
+        raw_text: str,
+        *,
+        conv_id: str | None = None,
+        extra_terms: list[str] | None = None,
+        assume_domain: bool = True,
+    ) -> VoiceNormalizationResult:
+        merged_terms: list[str] = []
+        for term in (*(extra_terms or ()), *_conversation_voice_terms(owner, conv_id)):
+            t_clean = str(term).strip()
+            if t_clean and t_clean not in merged_terms:
+                merged_terms.append(t_clean)
+        return normalize_voice_text(
+            raw_text,
+            active_terms=merged_terms,
+            assume_domain=assume_domain,
+        )
+
     async def transcribe(request: Request) -> JSONResponse:
-        await need_transcribe(request)
+        session = await need_transcribe(request)
         hosted_platform = state.hosted and state.bridge is not None
         if state.stt is None and not hosted_platform:
             return _error(503, "transcripción no disponible en este sidecar")
@@ -1086,6 +1131,9 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         lang = request.query_params.get("lang", "es")
         if lang not in LANGS:
             return _error(400, "esta primera integración admite es/en")
+        details = request.query_params.get("details") == "1"
+        partial_mode = request.query_params.get("partial") == "1"
+        conv_id = request.query_params.get("conversation_id") or None
         try:
             length = int(request.headers.get("content-length", "0"))
         except ValueError:
@@ -1097,28 +1145,191 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             return _error(400, "audio vacío")
         if len(audio) > AUDIO_LIMIT:
             return _error(413, "audio superior a 15 MB")
-        if hosted_platform:
-            # Platform STT first, with the request's identity; local chain
-            # stays the fallback (same order as standalone, honest identity).
+        raw_text: str | None = None
+        if _has_local_tinyasr(state.stt):
+            # Local TinyASR takes priority even in hosted mode (avoids disabled Whisper 501 roundtrips).
+            try:
+                assert state.stt is not None
+                raw_text = await state.stt.transcribe(bytes(audio), lang=lang)
+            except ValueError as exc:
+                return _error(400, str(exc))
+            except (BridgeError, STTError) as exc:
+                if not hosted_platform:
+                    raise HTTPException(502, f"la transcripción falló: {exc}") from exc
+        if raw_text is None and hosted_platform:
+            # Platform STT first when no local TinyASR is configured; local chain stays fallback.
             assert state.bridge is not None
             try:
-                text = await state.bridge.transcribe_local(
+                raw_text = await state.bridge.transcribe_local(
                     bytes(audio), lang=lang, token=platform_token(request))
             except ValueError as exc:
                 return _error(400, str(exc))
             except BridgeError as exc:
                 if state.stt is None:
                     raise HTTPException(502, f"la transcripción falló: {exc}") from exc
-            else:
-                return JSONResponse({"text": text, "lang": lang})
+        if raw_text is None:
+            try:
+                assert state.stt is not None
+                raw_text = await state.stt.transcribe(bytes(audio), lang=lang)
+            except ValueError as exc:
+                return _error(400, str(exc))
+            except (BridgeError, STTError) as exc:
+                raise HTTPException(502, f"la transcripción falló: {exc}") from exc
+        result = _postprocess_voice(
+            session.sub,
+            raw_text,
+            conv_id=conv_id,
+            assume_domain=True,
+        )
+        if details:
+            return JSONResponse({**result.as_dict(), "lang": lang})
+        return JSONResponse({"text": result.text, "lang": lang})
+
+    def _prune_voice_streams() -> None:
+        now = time.monotonic()
+        stale = [sid for sid, (_, _, _, ts) in state.voice_streams.items() if now - ts > 180.0]
+        for sid in stale:
+            state.voice_streams.pop(sid, None)
+
+    async def transcribe_stream_start(request: Request) -> JSONResponse:
+        session = await need_transcribe(request)
+        streamer = _find_streaming_stt(state.stt)
+        if streamer is None:
+            return _error(501, "transcripción en tiempo real no disponible con este motor STT")
+        payload: dict[str, Any] = {}
+        raw_body = await request.body()
+        if raw_body:
+            try:
+                parsed = json.loads(raw_body)
+            except ValueError:
+                return _error(400, "JSON no válido")
+            if not isinstance(parsed, dict):
+                return _error(400, "el cuerpo debe ser un objeto")
+            payload = parsed
+        lang = str(payload.get("lang") or request.query_params.get("lang") or "es")
+        if lang not in LANGS:
+            return _error(400, "esta primera integración admite es/en")
+        conv_id = payload.get("conversation_id") or request.query_params.get("conversation_id") or None
+        if conv_id is not None and not isinstance(conv_id, str):
+            return _error(400, "conversation_id no válido")
+        _prune_voice_streams()
         try:
-            assert state.stt is not None
-            text = await state.stt.transcribe(bytes(audio), lang=lang)
+            stream_id = await streamer.start_stream(lang=lang)
+        except (ValueError, STTError) as exc:
+            raise HTTPException(502, f"no se pudo iniciar el dictado en vivo: {exc}") from exc
+        state.voice_streams[stream_id] = (session.sub, lang, conv_id, time.monotonic())
+        return JSONResponse({"session_id": stream_id, "lang": lang})
+
+    async def transcribe_stream_chunk(request: Request) -> JSONResponse:
+        session = await need_transcribe(request)
+        streamer = _find_streaming_stt(state.stt)
+        if streamer is None:
+            return _error(501, "transcripción en tiempo real no disponible con este motor STT")
+        stream_id = request.path_params["session_id"]
+        entry = state.voice_streams.get(stream_id)
+        if entry is None or entry[0] != session.sub:
+            return _error(404, "sesión de dictado no encontrada o caducada")
+        owner, lang, conv_id, _ = entry
+        content_type = request.headers.get("content-type", "")
+        is_wav = content_type.startswith("audio/wav") or content_type.startswith("audio/x-wav")
+        if content_type and not (is_wav or content_type.startswith("application/octet-stream") or content_type.startswith("audio/")):
+            return _error(415, "se requiere PCM 16 kHz (application/octet-stream) o audio/wav")
+        chunk = await request.body()
+        if len(chunk) > 2_000_000:
+            return _error(413, "fragmento de audio demasiado grande")
+        state.voice_streams[stream_id] = (owner, lang, conv_id, time.monotonic())
+        try:
+            snap = await streamer.push_stream(stream_id, bytes(chunk), is_wav=is_wav)
         except ValueError as exc:
             return _error(400, str(exc))
-        except (BridgeError, STTError) as exc:
-            raise HTTPException(502, f"la transcripción falló: {exc}") from exc
-        return JSONResponse({"text": text, "lang": lang})
+        except STTError as exc:
+            state.voice_streams.pop(stream_id, None)
+            raise HTTPException(502, f"la transcripción en vivo falló: {exc}") from exc
+        raw_text = snap.get("text", "")
+        # Live text: the offline normalizer only, so a chunk never waits on anything.
+        result = _postprocess_voice(
+            session.sub,
+            raw_text,
+            conv_id=conv_id,
+            assume_domain=True,
+        )
+        return JSONResponse({
+            "text": result.text,
+            "raw_text": raw_text,
+            "committed": snap.get("committed", ""),
+            "partial": snap.get("partial", ""),
+            "lang": lang,
+            "done": False,
+        })
+
+    async def transcribe_stream_finish(request: Request) -> JSONResponse:
+        session = await need_transcribe(request)
+        streamer = _find_streaming_stt(state.stt)
+        if streamer is None:
+            return _error(501, "transcripción en tiempo real no disponible con este motor STT")
+        stream_id = request.path_params["session_id"]
+        entry = state.voice_streams.pop(stream_id, None)
+        if entry is None or entry[0] != session.sub:
+            return _error(404, "sesión de dictado no encontrada o caducada")
+        _, lang, conv_id, _ = entry
+        content_type = request.headers.get("content-type", "")
+        is_wav = content_type.startswith("audio/wav") or content_type.startswith("audio/x-wav")
+        trailing = await request.body()
+        if len(trailing) > 2_000_000:
+            return _error(413, "fragmento final demasiado grande")
+        try:
+            raw_text = await streamer.finish_stream(stream_id, bytes(trailing), is_wav=is_wav)
+        except ValueError as exc:
+            return _error(400, str(exc))
+        except STTError as exc:
+            raise HTTPException(502, f"no se pudo finalizar el dictado: {exc}") from exc
+        # Final pass: the offline normalizer over the whole utterance.
+        result = _postprocess_voice(
+            session.sub,
+            raw_text,
+            conv_id=conv_id,
+            assume_domain=True,
+        )
+        return JSONResponse({**result.as_dict(), "lang": lang, "done": True})
+
+    async def transcribe_stream_cancel(request: Request) -> JSONResponse:
+        session = await need_transcribe(request)
+        stream_id = request.path_params["session_id"]
+        entry = state.voice_streams.get(stream_id)
+        if entry is not None and entry[0] == session.sub:
+            state.voice_streams.pop(stream_id, None)
+            streamer = _find_streaming_stt(state.stt)
+            if streamer is not None:
+                await streamer.cancel_stream(stream_id)
+        return JSONResponse({"cancelled": True})
+
+    async def normalize_voice(request: Request) -> JSONResponse:
+        session = await need_transcribe(request)
+        payload = await read_json(request)
+        if not isinstance(payload, dict):
+            return _error(400, "el cuerpo debe ser un objeto")
+        text = payload.get("text", "")
+        if not isinstance(text, str):
+            return _error(400, "texto no válido")
+        if len(text) > MAX_CHAT_TEXT:
+            return _error(413, "texto superior a 8000 caracteres")
+        lang = str(payload.get("lang") or "es")
+        if lang not in LANGS:
+            return _error(400, "esta primera integración admite es/en")
+        conv_id = payload.get("conversation_id")
+        if conv_id is not None and not isinstance(conv_id, str):
+            return _error(400, "conversation_id no válido")
+        raw_terms = payload.get("active_terms") or []
+        extra_terms = [str(t) for t in raw_terms if isinstance(t, str)] if isinstance(raw_terms, list) else []
+        assume_domain = bool(payload.get("assume_domain", True))
+        result = _postprocess_voice(
+            session.sub,
+            text,
+            conv_id=conv_id,
+            extra_terms=extra_terms,
+            assume_domain=assume_domain,
+        )
+        return JSONResponse({**result.as_dict(), "lang": lang})
 
     def static_file(name: str) -> Response:
         if ui_dist is None:
@@ -1194,6 +1405,11 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             Route("/v1/executions/{exec_id}/events", execution_events, methods=["GET"]),
             Route("/v1/executions/{exec_id}/cancel", cancel_execution, methods=["POST"]),
             Route("/v1/transcribe", transcribe, methods=["POST"]),
+            Route("/v1/transcribe/stream", transcribe_stream_start, methods=["POST"]),
+            Route("/v1/transcribe/stream/{session_id}/chunk", transcribe_stream_chunk, methods=["POST"]),
+            Route("/v1/transcribe/stream/{session_id}/finish", transcribe_stream_finish, methods=["POST"]),
+            Route("/v1/transcribe/stream/{session_id}", transcribe_stream_cancel, methods=["DELETE"]),
+            Route("/v1/voice/normalize", normalize_voice, methods=["POST"]),
             Route("/", ui_root, methods=["GET"]),
             Route("/{path:path}", ui_asset, methods=["GET"]),
         ],
@@ -2625,6 +2841,30 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             task.cancel()
         if owned_client:
             await client.aclose()
+
+
+def _find_streaming_stt(stt: Any) -> Any | None:
+    """Return the streaming-capable STT backend (direct or inside ChainSTT), else None."""
+    if stt is None:
+        return None
+    if getattr(stt, "supports_streaming", False) and hasattr(stt, "start_stream"):
+        return stt
+    backends = getattr(stt, "_backends", None)
+    if backends:
+        for backend in backends:
+            if getattr(backend, "supports_streaming", False) and hasattr(backend, "start_stream"):
+                return backend
+    return None
+
+
+def _has_local_tinyasr(stt: Any) -> bool:
+    """True when the sidecar's STT backend (or its ChainSTT) includes local TinyASR."""
+    if stt is None:
+        return False
+    if isinstance(stt, TinyASRSTT):
+        return True
+    backends = getattr(stt, "_backends", None)
+    return bool(backends and any(isinstance(b, TinyASRSTT) for b in backends))
 
 
 def _stt_kind(stt: Any) -> str:

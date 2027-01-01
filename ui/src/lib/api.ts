@@ -336,14 +336,63 @@ export const api = {
       cancelled: boolean;
       detail: string;
     }>,
-  transcribe: async (t: string, audio: Blob, lang: string): Promise<string> => {
-    const payload = (await request(t, `/v1/transcribe?lang=${lang}`, {
+  transcribe: async (t: string, audio: Blob, lang: string, conversationId?: string): Promise<string> => {
+    const query = conversationId
+      ? `/v1/transcribe?lang=${encodeURIComponent(lang)}&conversation_id=${encodeURIComponent(conversationId)}`
+      : `/v1/transcribe?lang=${encodeURIComponent(lang)}`;
+    const payload = (await request(t, query, {
       method: "POST",
       headers: { "Content-Type": "audio/wav" },
       body: audio,
     })) as { text: string };
     return payload.text;
   },
+  startTranscribeStream: (t: string, lang: string, conversationId?: string) =>
+    postJson(t, "/v1/transcribe/stream", {
+      lang,
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+    }) as Promise<{ session_id: string; lang: string }>,
+  pushTranscribeChunk: (t: string, sessionId: string, pcm16: Int16Array) => {
+    const body = new Blob([
+      pcm16.buffer.slice(pcm16.byteOffset, pcm16.byteOffset + pcm16.byteLength) as ArrayBuffer,
+    ], { type: "application/octet-stream" });
+    return request(t, `/v1/transcribe/stream/${encodeURIComponent(sessionId)}/chunk`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body,
+    }) as Promise<{
+      text: string;
+      raw_text: string;
+      committed: string;
+      partial: string;
+      lang: string;
+      done: boolean;
+    }>;
+  },
+  finishTranscribeStream: (t: string, sessionId: string, trailingPcm?: Int16Array) => {
+    const body = trailingPcm && trailingPcm.length > 0
+      ? new Blob([
+          trailingPcm.buffer.slice(
+            trailingPcm.byteOffset,
+            trailingPcm.byteOffset + trailingPcm.byteLength,
+          ) as ArrayBuffer,
+        ], { type: "application/octet-stream" })
+      : new Blob([], { type: "application/octet-stream" });
+    return request(t, `/v1/transcribe/stream/${encodeURIComponent(sessionId)}/finish`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body,
+    }) as Promise<{
+      text: string;
+      raw_text?: string;
+      lang: string;
+      done: boolean;
+    }>;
+  },
+  cancelTranscribeStream: (t: string, sessionId: string) =>
+    request(t, `/v1/transcribe/stream/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    }) as Promise<{ cancelled: boolean }>,
   /** The plan's current state: after it ends, the summary keeps changing while Molcy renders in the background. */
   getWorkflow: (t: string, id: string) =>
     request(t, `/v1/workflows/${encodeURIComponent(id)}`) as Promise<{ id: string; state: string; summary: unknown }>,

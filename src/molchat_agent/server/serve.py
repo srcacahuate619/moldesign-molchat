@@ -20,9 +20,10 @@ from ..conversation.memory import MemoryStore
 from ..conversation.tools import PlatformBackend
 from ..orchestration.store import ExecutionStore
 from ..providers import build_registry
+from ..voice.cloud_stt import CloudSTT
 from ..voice.local_whisper import ChainSTT, LocalWhisperSTT, faster_whisper_available
 from ..voice.moldesign_whisper import MolDesignWhisper
-from ..voice.cloud_stt import CloudSTT
+from ..voice.tinyasr import TinyASRSTT, is_tinyasr_ready
 from .app import create_app
 from .auth import mint, standalone_secret
 from .executions import ExecutionManager
@@ -59,23 +60,29 @@ def find_ui_dist(explicit: str = "") -> Path | None:
 
 
 def _build_stt(config: MolChatConfig, bridge: MolDesignBridge):  # type: ignore[no-untyped-def]
-    """STT chain: cloud when explicitly enabled, else platform/local chain.
+    """STT chain: cloud when explicitly enabled, else local TinyASR / platform / faster-whisper.
 
 Cloud is EXCLUSIVE when enabled (explicit opt-in wins; failures are loud,
-never a silent substitution). Without it, the platform endpoint comes first
-and the sidecar's own local model is the fallback. No backend -> None (503).
+never a silent substitution). Without it, local offline TinyASR comes first
+when its assets are present on disk, then the platform endpoint. Standalone
+adds faster-whisper as its last resort; hosted mode does not: the host owns
+speech recognition there, and faster-whisper would fetch its weights from
+Hugging Face on first use without anyone asking for them. No backend -> None (503).
 """
+    hosted = bool(config.host_secret or config.moldesign_token)
     if config.cloud_stt_enabled and config.cloud_stt_base_url \
             and config.cloud_stt_api_key and config.cloud_stt_model:
         return CloudSTT(base_url=config.cloud_stt_base_url,
                         api_key=config.cloud_stt_api_key,
                         model=config.cloud_stt_model)
     backends: list = []
+    if is_tinyasr_ready(config.tinyasr_dir):
+        backends.append(TinyASRSTT(config.tinyasr_dir, beam=config.tinyasr_beam))
     if config.moldesign_token and not config.host_secret:
         backends.append(MolDesignWhisper(
             bridge.client, config.moldesign_token,
             ensure_contract=lambda: bridge.ensure_contract('platform-actions/1')))
-    if faster_whisper_available():
+    if faster_whisper_available() and not hosted:
         backends.append(LocalWhisperSTT(config.whisper_model))
     if not backends:
         return None
@@ -153,5 +160,8 @@ async def serve_async(host: str = "127.0.0.1", port: int = DEFAULT_PORT,
     try:
         await server.serve()
     finally:
+        stt = served.state.stt
+        if stt is not None and hasattr(stt, "aclose"):
+            await stt.aclose()
         await served.bridge.__aexit__(None, None, None)
     return 0

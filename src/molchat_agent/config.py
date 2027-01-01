@@ -58,6 +58,8 @@ class MolChatConfig:
     cloud_stt_base_url: str = ""
     cloud_stt_api_key: str | None = None
     cloud_stt_model: str = ""
+    tinyasr_dir: Path = field(default_factory=lambda: Path.home() / ".molchat" / "tinyasr")
+    tinyasr_beam: int = 4
     consents_file: Path = field(default_factory=_default_consents_file)
     offline: bool = False
     host_secret: str | None = None  # shared HMAC secret with the MolDesign host
@@ -105,6 +107,8 @@ class MolChatConfig:
             "cloud_stt_base_url": self.cloud_stt_base_url or "(unset)",
             "cloud_stt_api_key": secret(self.cloud_stt_api_key),
             "cloud_stt_model": self.cloud_stt_model or "(unset)",
+            "tinyasr_dir": str(self.tinyasr_dir),
+            "tinyasr_beam": str(self.tinyasr_beam),
             "consents_file": str(self.consents_file),
             "offline": str(self.offline),
             "host_secret": secret(self.host_secret),
@@ -139,6 +143,13 @@ def load_config(env: Mapping[str, str] | None = None) -> MolChatConfig:
     consents = text("MOLCHAT_CONSENTS_FILE")
     memory_file = text("MOLCHAT_MEMORY_FILE")
     exec_store = text("MOLCHAT_EXEC_STORE")
+    tinyasr_dir = text("MOLCHAT_TINYASR_DIR")
+    try:
+        tinyasr_beam = int(text("MOLCHAT_TINYASR_BEAM", "4"))
+    except ValueError as exc:
+        raise ValueError("MOLCHAT_TINYASR_BEAM debe ser un entero") from exc
+    if not 1 <= tinyasr_beam <= 8:
+        raise ValueError("MOLCHAT_TINYASR_BEAM debe estar entre 1 y 8")
     origins = tuple(o for o in
                     (part.strip() for part in text("MOLCHAT_ALLOWED_ORIGINS").split(","))
                     if o)
@@ -180,6 +191,8 @@ def load_config(env: Mapping[str, str] | None = None) -> MolChatConfig:
         cloud_stt_base_url=text("MOLCHAT_CLOUD_STT_URL"),
         cloud_stt_api_key=secret("MOLCHAT_CLOUD_STT_KEY"),
         cloud_stt_model=text("MOLCHAT_CLOUD_STT_MODEL"),
+        tinyasr_dir=Path(tinyasr_dir) if tinyasr_dir else Path.home() / ".molchat" / "tinyasr",
+        tinyasr_beam=tinyasr_beam,
         consents_file=Path(consents) if consents else _default_consents_file(),
         offline=flag("MOLCHAT_OFFLINE"),
         host_secret=secret("MOLCHAT_HOST_SECRET"),

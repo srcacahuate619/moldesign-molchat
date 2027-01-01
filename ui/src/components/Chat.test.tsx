@@ -6,7 +6,7 @@ import { strings } from "../lib/i18n";
 
 afterEach(() => { cleanup(); sessionStorage.clear(); });
 
-const { mockList, mockGet, mockStream, mockCreateCase, mockReportCase, mockLoadSmiles, mockReportSmiles, mockAssignReceptor, mockReportReceptor, mockEvaluate, mockReportEvaluation, mockReadEditor, mockReportEditor, mockStartVoice, mockTranscribeVoice, mockSelectPubchem } = vi.hoisted(() => ({
+const { mockList, mockGet, mockStream, mockCreateCase, mockReportCase, mockLoadSmiles, mockReportSmiles, mockAssignReceptor, mockReportReceptor, mockEvaluate, mockReportEvaluation, mockReadEditor, mockReportEditor, mockStartVoice, mockStartLiveVoice, mockTranscribeVoice, mockStreamVoiceStart, mockStreamVoicePush, mockStreamVoiceFinish, mockSelectPubchem } = vi.hoisted(() => ({
   mockList: vi.fn(),
   mockGet: vi.fn(),
   mockStream: vi.fn(),
@@ -21,7 +21,11 @@ const { mockList, mockGet, mockStream, mockCreateCase, mockReportCase, mockLoadS
   mockReadEditor: vi.fn(),
   mockReportEditor: vi.fn(),
   mockStartVoice: vi.fn(),
+  mockStartLiveVoice: vi.fn(),
   mockTranscribeVoice: vi.fn(),
+  mockStreamVoiceStart: vi.fn(),
+  mockStreamVoicePush: vi.fn(),
+  mockStreamVoiceFinish: vi.fn(),
   mockSelectPubchem: vi.fn(),
 }));
 
@@ -30,13 +34,37 @@ vi.mock("../lib/smilesHost", () => ({ loadSmilesInHost: mockLoadSmiles }));
 vi.mock("../lib/receptorHost", () => ({ assignReceptorInHost: mockAssignReceptor }));
 vi.mock("../lib/evaluationHost", () => ({ evaluateCaseInHost: mockEvaluate }));
 vi.mock("../lib/editorHost", () => ({ readEditorInHost: mockReadEditor }));
-vi.mock("../lib/voice", () => ({ isVoiceSupported: () => true, startRecording: mockStartVoice, toWavMono16: vi.fn().mockResolvedValue(new Blob(["wav"])) }));
+vi.mock("../lib/voice", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../lib/voice")>();
+  return {
+    ...original,
+    isVoiceSupported: () => true,
+    startRecording: mockStartVoice,
+    startLiveRecording: mockStartLiveVoice,
+    toWavMono16: vi.fn().mockResolvedValue(new Blob(["wav"])),
+  };
+});
 
 vi.mock("../lib/api", async (importOriginal) => {
   const original = await importOriginal<typeof import("../lib/api")>();
   return {
     ...original,
-    api: { ...original.api, listConversations: mockList, getConversation: mockGet, reportCaseResult: mockReportCase, reportSmilesResult: mockReportSmiles, reportReceptorResult: mockReportReceptor, reportEvaluationResult: mockReportEvaluation, reportEditorResult: mockReportEditor, transcribe: mockTranscribeVoice, selectPubchem: mockSelectPubchem },
+    api: {
+      ...original.api,
+      listConversations: mockList,
+      getConversation: mockGet,
+      reportCaseResult: mockReportCase,
+      reportSmilesResult: mockReportSmiles,
+      reportReceptorResult: mockReportReceptor,
+      reportEvaluationResult: mockReportEvaluation,
+      reportEditorResult: mockReportEditor,
+      transcribe: mockTranscribeVoice,
+      startTranscribeStream: mockStreamVoiceStart,
+      pushTranscribeChunk: mockStreamVoicePush,
+      finishTranscribeStream: mockStreamVoiceFinish,
+      cancelTranscribeStream: vi.fn().mockResolvedValue({ cancelled: true }),
+      selectPubchem: mockSelectPubchem,
+    },
     openChatStream: mockStream,
   };
 });
@@ -55,7 +83,7 @@ function renderChat(extra?: { openConversation?: { id: string; seq: number } | n
 }
 
 describe("Chat error turn with idempotent retry", () => {
-  beforeEach(() => { mockList.mockReset(); mockGet.mockReset(); mockStream.mockReset(); mockCreateCase.mockReset(); mockReportCase.mockReset(); mockStartVoice.mockReset(); mockTranscribeVoice.mockReset(); mockSelectPubchem.mockReset(); });
+  beforeEach(() => { mockList.mockReset(); mockGet.mockReset(); mockStream.mockReset(); mockCreateCase.mockReset(); mockReportCase.mockReset(); mockStartVoice.mockReset(); mockStartLiveVoice.mockReset(); mockTranscribeVoice.mockReset(); mockStreamVoiceStart.mockReset(); mockStreamVoiceStart.mockRejectedValue(new Error("fallback")); mockStreamVoicePush.mockReset(); mockStreamVoiceFinish.mockReset(); mockSelectPubchem.mockReset(); });
   it("reopens the current conversation without creating another", async () => {
     mockList.mockResolvedValue([]);
     mockGet.mockResolvedValue({ messages: [{ role: "user", content: "hola" }, { role: "assistant", content: "respuesta guardada" }] });
@@ -248,7 +276,7 @@ describe("Chat error turn with idempotent retry", () => {
     await screen.findByText("Seleccionaste Aspirin.");
     expect(mockSelectPubchem).toHaveBeenCalledWith("test-token", "conversation-1", 2244);
   });
-  it("discarding a voice transcription never resends the previous message", async () => {
+  it("filling a voice transcription into the composer never resends the previous message", async () => {
     mockList.mockResolvedValue([]);
     mockStartVoice.mockResolvedValue({ stop: vi.fn().mockResolvedValue(new Blob(["audio"])) });
     mockTranscribeVoice.mockResolvedValue("texto transcrito");
@@ -257,15 +285,49 @@ describe("Chat error turn with idempotent retry", () => {
       return () => {};
     });
     renderChat();
-    fireEvent.change(screen.getByPlaceholderText(/pregunta/i), { target: { value: "mensaje anterior" } });
+    const box = screen.getByPlaceholderText(/pregunta/i) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "mensaje anterior" } });
     fireEvent.click(screen.getByText("Enviar"));
     await screen.findByText("respuesta anterior");
     fireEvent.click(screen.getByRole("button", { name: /grabar/i }));
     await screen.findByRole("button", { name: /detener grabación/i });
     fireEvent.click(screen.getByRole("button", { name: /detener grabación/i }));
-    fireEvent.click(await screen.findByRole("button", { name: "Descartar" }));
-    expect(screen.queryByRole("button", { name: "Descartar" })).not.toBeInTheDocument();
+    await waitFor(() => expect(box.value).toBe("texto transcrito"));
+    fireEvent.change(box, { target: { value: "" } });
     expect(mockStream).toHaveBeenCalledTimes(1);
+  });
+  it("streams live voice transcription into the composer while recording without duplicating prefix", async () => {
+    mockList.mockResolvedValue([]);
+    mockStreamVoiceStart.mockResolvedValue({ session_id: "sid-chat-live", lang: "es" });
+    const holder: { emit?: (pcm: Int16Array) => void } = {};
+    mockStartLiveVoice.mockImplementation(async (onChunk: (pcm: Int16Array) => void) => {
+      holder.emit = onChunk;
+      return { stop: vi.fn().mockResolvedValue(new Int16Array(0)) };
+    });
+    mockStreamVoicePush
+      .mockResolvedValueOnce({ text: "evalúa ibuprofeno", raw_text: "evalua ibuprofeno", committed: "", partial: "evalua ibuprofeno", lang: "es", done: false })
+      .mockResolvedValueOnce({ text: "evalúa ibuprofeno en MolChat", raw_text: "evalua ibuprofeno en molchat", committed: "", partial: "evalua ibuprofeno en molchat", lang: "es", done: false });
+    mockStreamVoiceFinish.mockResolvedValue({ text: "evalúa ibuprofeno en MolChat ahora", lang: "es", done: true });
+
+    renderChat();
+    const box = screen.getByPlaceholderText(/pregunta/i) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Por favor" } });
+    fireEvent.click(screen.getByRole("button", { name: /grabar/i }));
+    await screen.findByRole("button", { name: /detener grabación/i });
+
+    await act(async () => {
+      holder.emit?.(new Int16Array([10, 20, 30]));
+    });
+    await waitFor(() => expect(box.value).toBe("Por favor evalúa ibuprofeno"));
+
+    await act(async () => {
+      holder.emit?.(new Int16Array([40, 50, 60]));
+    });
+    await waitFor(() => expect(box.value).toBe("Por favor evalúa ibuprofeno en MolChat"));
+
+    fireEvent.click(screen.getByRole("button", { name: /detener grabación/i }));
+    await waitFor(() => expect(box.value).toBe("Por favor evalúa ibuprofeno en MolChat ahora"));
+    expect(mockStream).not.toHaveBeenCalled();
   });
   it("does not offer a retry of the previous chat message when microphone permission fails", async () => {
     mockList.mockResolvedValue([]);
@@ -442,5 +504,26 @@ describe("Chat composer and following the conversation", () => {
     fireEvent.click(screen.getByText("↓ Mensajes nuevos"));
     expect(top).toBe(1000);
     expect(screen.queryByText("↓ Mensajes nuevos")).not.toBeInTheDocument();
+  });
+
+  it("fills the composer directly from voice dictation without an extra confirmation modal, even when embedded", async () => {
+    const originalParent = window.parent;
+    Object.defineProperty(window, "parent", { configurable: true, value: {} });
+    try {
+      const stop = vi.fn().mockResolvedValue(new Blob(["raw"], { type: "audio/webm" }));
+      mockStartVoice.mockResolvedValue({ stop });
+      mockTranscribeVoice.mockResolvedValue("Abre el caso 1VMAT en MolDesign con ibuprofeno");
+      renderChat();
+      const mic = screen.getByRole("button", { name: strings("es")["voice.record"] });
+      fireEvent.click(mic);
+      await waitFor(() => expect(mic).toHaveAttribute("aria-pressed", "true"));
+      fireEvent.click(mic);
+      const box = screen.getByPlaceholderText(/pregunta/i) as HTMLTextAreaElement;
+      await waitFor(() => expect(box.value).toBe("Abre el caso 1VMAT en MolDesign con ibuprofeno"));
+      expect(screen.queryByRole("group", { name: strings("es")["voice.confirm"] })).not.toBeInTheDocument();
+      expect(mockStream).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "parent", { configurable: true, value: originalParent });
+    }
   });
 });
