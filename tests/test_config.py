@@ -64,6 +64,16 @@ def test_redacted_never_contains_secret_values():
     assert summary["meta_model"] == "muse-spark-1.3"
 
 
+def test_vercel_ai_gateway_key_comes_only_from_its_own_variable():
+    """A key meant for another program (the generic AI_GATEWAY_API_KEY) is never picked up."""
+    from_own = load_config({"VERCEL_AI_GATEWAY_API_KEY": "test-vck-standard-1234"})
+    assert from_own.vercel_ai_gateway_api_key == "test-vck-standard-1234"
+    assert from_own.redacted()["vercel_ai_gateway_api_key"] == "set"
+    assert "test-vck-standard-1234" not in str(from_own.redacted())
+
+    assert load_config({"AI_GATEWAY_API_KEY": "test-vck-other-program"}).vercel_ai_gateway_api_key is None
+
+
 def test_server_session_settings():
     config = load_config({"MOLCHAT_HOST_SECRET": "test-secret",
                           "MOLCHAT_ALLOWED_ORIGINS": "https://a.example, https://b.example",

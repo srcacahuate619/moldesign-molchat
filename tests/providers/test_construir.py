@@ -30,10 +30,13 @@ def test_cada_clave_del_entorno_va_a_su_proveedor():
         "OPENAI_API_KEY": "sk-openai-aaaaaaaa",
         "DEEPSEEK_API_KEY": "sk-deepseek-bbbbbbbb",
         "ANTHROPIC_API_KEY": "sk-ant-cccccccc",
+        "VERCEL_AI_GATEWAY_API_KEY": "test-vck-dddddddd",
     }))
     assert registro.get("openai").config.api_key == "sk-openai-aaaaaaaa"
     assert registro.get("deepseek").config.api_key == "sk-deepseek-bbbbbbbb"
     assert registro.get("anthropic").config.api_key == "sk-ant-cccccccc"
+    assert registro.get("vercel-ai-gateway").config.api_key == "test-vck-dddddddd"
+    assert registro.get("vercel-ai-gateway").config.model == "deepseek/deepseek-v4.1-flash"
     assert registro.get("nvidia").config.api_key == ""
 
 
