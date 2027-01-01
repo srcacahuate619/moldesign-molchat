@@ -345,7 +345,11 @@ export default function Settings({
             <div style={{ minWidth: 0 }}>
               <strong style={{ fontSize: 12.5 }}>{t("settings.voiceDictation")}</strong>
               <p className="muted" style={{ margin: "2px 0 0", fontSize: 11.5 }}>
-                {voice?.enabled === false ? t("settings.voiceOffNote") : t("settings.voiceOnNote")}
+                {voice?.enabled === false
+                  ? t("settings.voiceOffNote")
+                  : voice && !voice.available && voice.reason === "motor"
+                    ? t("settings.voiceNoMotor")
+                    : t("settings.voiceOnNote")}
               </p>
               {voice?.enabled !== false && voice && !voice.available && voice.reason === "permiso" && (
                 <p className="muted" style={{ margin: "2px 0 0", fontSize: 11.5 }}>

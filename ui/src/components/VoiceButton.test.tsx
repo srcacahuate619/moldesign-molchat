@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import VoiceButton from "./VoiceButton";
+import { ApiError } from "../lib/api";
 import { strings } from "../lib/i18n";
 
 afterEach(cleanup);
@@ -159,6 +160,17 @@ describe("VoiceButton", () => {
     renderButton({ onTranscript: () => {}, onError });
     fireEvent.click(screen.getByRole("button"));
     await waitFor(() => expect(onError).toHaveBeenCalled());
+  });
+
+  it("does not fall back to batch recording when server refuses dictation with 403", async () => {
+    mockSupported.mockReturnValue(true);
+    mockStart.mockClear();
+    mockStreamStart.mockRejectedValue(new ApiError(403, "dictado desactivado"));
+    const onError = vi.fn();
+    renderButton({ onTranscript: () => {}, onError });
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(strings("es")["voice.transcribeError"]));
+    expect(mockStart).not.toHaveBeenCalled();
   });
 
   it("reports empty transcription instead of offering an empty message", async () => {

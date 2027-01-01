@@ -1229,11 +1229,19 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             return JSONResponse({**result.as_dict(), "lang": lang})
         return JSONResponse({"text": result.text, "lang": lang})
 
-    def _prune_voice_streams() -> None:
+    async def _prune_voice_streams() -> None:
         now = time.monotonic()
         stale = [sid for sid, (_, _, _, ts) in state.voice_streams.items() if now - ts > 180.0]
+        if not stale:
+            return
+        streamer = _find_streaming_stt(state.stt)
         for sid in stale:
             state.voice_streams.pop(sid, None)
+            if streamer is not None:
+                try:
+                    await streamer.cancel_stream(sid)
+                except Exception:  # noqa: BLE001 - best effort cleanup of expired handles
+                    pass
 
     async def transcribe_stream_start(request: Request) -> JSONResponse:
         session = await need_transcribe(request)
@@ -1258,7 +1266,7 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         conv_id = payload.get("conversation_id") or request.query_params.get("conversation_id") or None
         if conv_id is not None and not isinstance(conv_id, str):
             return _error(400, "conversation_id no válido")
-        _prune_voice_streams()
+        await _prune_voice_streams()
         try:
             stream_id = await streamer.start_stream(lang=lang)
         except (ValueError, STTError) as exc:

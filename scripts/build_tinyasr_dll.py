@@ -5,8 +5,8 @@
 Upstream builds a static library only. This script adds ``cdylib`` to the crate types of the
 clone, builds it, and writes next to the library:
 
-    tinyasr.dll            the library
-    tinyasr.dll.sha256     its hash; the sidecar refuses to load a library that differs
+    tinyasr.dll / libtinyasr.so / libtinyasr.dylib   the library for this platform
+    <library>.sha256       its hash; the sidecar refuses to load a library that differs
     tinyasr.LICENSE        Apache-2.0, as its redistribution requires
     tinyasr.build.json     upstream repository, commit, rustc version and hashes
 
@@ -28,7 +28,18 @@ REPOSITORIO = "https://github.com/dkaraush/tinyasr"
 COMMIT = "82df8aaa266baacd80f54f80459028dd24e55b31"
 CRATE_TYPES_UPSTREAM = 'crate-type = ["rlib", "staticlib"]'
 CRATE_TYPES_CON_CDYLIB = 'crate-type = ["rlib", "staticlib", "cdylib"]'
-LIBRARY = "tinyasr.dll"
+
+
+def native_library_name(platform: str | None = None) -> str:
+    target = platform or sys.platform
+    if target == "win32":
+        return "tinyasr.dll"
+    if target == "darwin":
+        return "libtinyasr.dylib"
+    return "libtinyasr.so"
+
+
+LIBRARY = native_library_name()
 
 
 def sha256_file(path: Path) -> str:
@@ -104,6 +115,7 @@ def main() -> int:
     library = args.destino / LIBRARY
     temporary = args.destino / (LIBRARY + ".tmp")
     shutil.copyfile(built, temporary)
+    shutil.copymode(built, temporary)
     temporary.replace(library)
     digest = sha256_file(library)
     (args.destino / (LIBRARY + ".sha256")).write_text(f"{digest}  {LIBRARY}\n", encoding="utf-8")
@@ -113,6 +125,7 @@ def main() -> int:
         "commit": head,
         "commit_fijado": COMMIT,
         "otro_commit_permitido": bool(args.permitir_otro_commit and head != COMMIT),
+        "plataforma": sys.platform,
         "rustc": rustc,
         "features": ["c-api"],
         "parche": {"Cargo.toml": f'{CRATE_TYPES_UPSTREAM} -> {CRATE_TYPES_CON_CDYLIB}'},

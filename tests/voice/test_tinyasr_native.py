@@ -104,17 +104,51 @@ def test_session_events_ignore_what_they_do_not_understand(raw):
 # --- integrity -----------------------------------------------------------------------------------
 
 
+def test_platform_library_names():
+    assert nat.native_library_name("win32") == "tinyasr.dll"
+    assert nat.native_library_name("linux") == "libtinyasr.so"
+    assert nat.native_library_name("darwin") == "libtinyasr.dylib"
+
+
+def test_live_session_preserves_events_across_multiple_slices():
+    class _FakeEngine:
+        def __init__(self) -> None:
+            self.freed: list[object] = []
+
+        def session_new(self, _lang: str):
+            return "fake-handle"
+
+        def session_push(self, _session, samples: array.array) -> list[str]:
+            assert len(samples) > nat._PUSH_SLICE
+            return [
+                '[{"type":"commit","words":[{"text":"Abre"}]}]',
+                '[{"type":"partial","open":[{"text":"MolChat"}],"tail":[]}]',
+            ]
+
+        def session_free(self, handle) -> None:
+            self.freed.append(handle)
+
+    engine = _FakeEngine()
+    sess = nat._LiveSession(engine, "es")  # type: ignore[arg-type]
+    try:
+        snap = sess.push(array.array("f", [0.0] * (nat._PUSH_SLICE + 100)))
+        assert snap == {"committed": "Abre", "partial": "MolChat", "text": "Abre MolChat"}
+    finally:
+        sess.release()
+    assert engine.freed == ["fake-handle"]
+
+
 def test_missing_assets_say_exactly_what_is_needed(tmp_path):
     assert nat.missing_native_tinyasr_assets(tmp_path) == [
-        "tinyasr.dll",
+        nat.LIBRARY_NAME,
         "en-es-it-pt.tzf o en-es-it-pt.tzf.gz",
         "silero_vad.onnx o silero_vad.onnx.gz",
     ]
-    (tmp_path / "tinyasr.dll").write_bytes(b"MZ")
-    assert nat.missing_native_tinyasr_assets(tmp_path)[0] == "tinyasr.dll.sha256"
-    (tmp_path / "tinyasr.dll.sha256").write_text("", encoding="utf-8")
-    assert nat.missing_native_tinyasr_assets(tmp_path)[0] == "tinyasr.dll.sha256"
-    (tmp_path / "tinyasr.dll.sha256").write_text("ab" * 32 + "  tinyasr.dll\n", encoding="utf-8")
+    (tmp_path / nat.LIBRARY_NAME).write_bytes(b"MZ")
+    assert nat.missing_native_tinyasr_assets(tmp_path)[0] == nat.LIBRARY_HASH_NAME
+    (tmp_path / nat.LIBRARY_HASH_NAME).write_text("", encoding="utf-8")
+    assert nat.missing_native_tinyasr_assets(tmp_path)[0] == nat.LIBRARY_HASH_NAME
+    (tmp_path / nat.LIBRARY_HASH_NAME).write_text("ab" * 32 + f"  {nat.LIBRARY_NAME}\n", encoding="utf-8")
     (tmp_path / "en-es-it-pt.tzf.gz").write_bytes(b"\x1f\x8b")
     (tmp_path / "silero_vad.onnx").write_bytes(b"\x00")
     assert nat.missing_native_tinyasr_assets(tmp_path) == []
@@ -123,7 +157,7 @@ def test_missing_assets_say_exactly_what_is_needed(tmp_path):
 
 def test_hash_sidecar_accepts_the_sha256sum_format(tmp_path):
     (tmp_path / nat.LIBRARY_HASH_NAME).write_text(
-        "A143030339A01D88BF86938AC82EE413A19B2BAF3C093B216012B5AA0D87D815  tinyasr.dll\n",
+        f"A143030339A01D88BF86938AC82EE413A19B2BAF3C093B216012B5AA0D87D815  {nat.LIBRARY_NAME}\n",
         encoding="utf-8")
     assert nat.expected_library_hash(tmp_path) == "a143030339a01d88bf86938ac82ee413a19b2baf3c093b216012b5aa0d87d815"
     (tmp_path / nat.LIBRARY_HASH_NAME).write_text("no es un hash", encoding="utf-8")
@@ -152,7 +186,7 @@ def test_a_verified_file_that_is_not_a_library_fails_to_load(tmp_path):
 
     directory = _fake_library(tmp_path, hashlib.sha256(b"MZ not a library").hexdigest())
     assert nat._verify_library(directory).name == nat.LIBRARY_NAME
-    with pytest.raises(STTError, match="No se pudo cargar tinyasr.dll"):
+    with pytest.raises(STTError, match=f"No se pudo cargar {nat.LIBRARY_NAME}"):
         nat._Engine(directory, beam=4, threads=1)
 
 
@@ -182,7 +216,7 @@ async def test_backend_validates_before_touching_the_library(tmp_path):
             await stt.start_stream(lang="fr")
         with pytest.raises(ValueError, match="15 MB"):
             await stt.push_stream("x", b"\x00" * (nat.AUDIO_LIMIT + 1))
-        with pytest.raises(STTError, match="no está listo; faltan: tinyasr.dll"):
+        with pytest.raises(STTError, match=f"no está listo; faltan: {nat.LIBRARY_NAME}"):
             await stt.library_version()
     finally:
         await stt.aclose()

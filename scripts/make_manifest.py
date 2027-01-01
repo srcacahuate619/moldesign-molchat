@@ -79,7 +79,7 @@ INCLUIR_CARPETAS = ("src/molchat_agent/",)
 #: Build output that ships from disk (git-ignored): verified fresh, never stale.
 UI_DIST = "ui/dist/"
 #: UI sources: must be committed AND older than the bundle, or nothing ships.
-UI_FUENTES = ("src", "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json")
+UI_FUENTES = ("src", "public", "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json")
 #: What the MolDesign host requires to launch and mount the sidecar.
 INDISPENSABLES = (
     "LICENSE", "NOTICE.md", "pyproject.toml",
@@ -100,7 +100,7 @@ EXCLUIDOS_DOCUMENTADOS = (
     "local model weights (downloaded by the operator, never vendored)",
 )
 #: Suffixes scanned for machine-local paths and secrets.
-SUFIJOS_DE_CODIGO = {".py", ".ps1", ".sh", ".js", ".html", ".css", ".json", ".toml", ".md"}
+SUFIJOS_DE_CODIGO = {".py", ".ps1", ".sh", ".js", ".mjs", ".html", ".css", ".json", ".toml", ".md"}
 
 #: Top-level manifest keys (mirrors packaging/molchat-manifest.schema.json;
 #: a test keeps both in sync).

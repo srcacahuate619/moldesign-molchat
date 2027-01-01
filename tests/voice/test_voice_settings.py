@@ -185,3 +185,16 @@ async def test_switching_dictation_off_ends_a_dictation_in_progress(tmp_path):
         assert off.status_code == 200
     assert state.voice_streams == {}
     assert streamer.cancelled == ["stream-1"]
+
+
+@pytest.mark.asyncio
+async def test_pruning_stale_voice_streams_cancels_the_underlying_handle(tmp_path):
+    streamer = _StubStreamer()
+    state, app = _app(tmp_path, streamer, None)
+    headers = _headers(state, {"read", "transcribe"})
+    state.voice_streams["stale-1"] = ("operador", "es", None, 0.0)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        started = await client.post("/v1/transcribe/stream", headers=headers, json={"lang": "es"})
+        assert started.status_code == 200
+    assert "stale-1" not in state.voice_streams
+    assert "stale-1" in streamer.cancelled

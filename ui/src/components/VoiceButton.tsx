@@ -155,10 +155,12 @@ export default function VoiceButton({
               ? await api.startTranscribeStream(token, lang, conversationId)
               : await api.startTranscribeStream(token, lang);
           } catch (err) {
-            // 501 / non-streaming backend -> gracefully fall back to batch WAV recording
-            if (!(err instanceof ApiError && (err.status === 501 || err.status === 404))) {
-              streamInfo = null;
+            // Permission denied / disabled on server -> fail immediately instead of recording doomed audio.
+            if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+              throw err;
             }
+            // 501 / non-streaming backend -> gracefully fall back to batch WAV recording
+            streamInfo = null;
           }
           if (started !== generation.current) {
             if (streamInfo && typeof api.cancelTranscribeStream === "function") {
@@ -224,9 +226,11 @@ export default function VoiceButton({
         onRecordingCancel?.();
         onError(
           t(
-            typeof errorName === "string" && ["NotAllowedError", "SecurityError"].includes(errorName)
-              ? "voice.permission"
-              : "voice.error",
+            error instanceof ApiError
+              ? "voice.transcribeError"
+              : typeof errorName === "string" && ["NotAllowedError", "SecurityError"].includes(errorName)
+                ? "voice.permission"
+                : "voice.error",
           ),
         );
       } finally {

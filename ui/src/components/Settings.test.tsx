@@ -111,6 +111,21 @@ describe("Settings STT declaration", () => {
     expect(screen.getByText(/MolDesign no concedió el dictado a esta sesión/)).toBeInTheDocument();
   });
 
+  it("tells when no local transcription engine is available instead of claiming the mic appears", () => {
+    render(
+      <Settings
+        token="test-token"
+        t={(key) => strings("es")[key]}
+        stt="none"
+        voice={{ enabled: true, available: false, reason: "motor", stt: "none" }}
+        onRequestVoiceEnabled={vi.fn()}
+        onRevoke={() => {}}
+      />,
+    );
+    expect(screen.getByText(/No hay motor de transcripción local disponible/)).toBeInTheDocument();
+    expect(screen.queryByText(/el botón del micrófono aparece/)).not.toBeInTheDocument();
+  });
+
   it("offers no switch before the settings are known, and reports when the server refuses", async () => {
     renderSettings("local");
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();

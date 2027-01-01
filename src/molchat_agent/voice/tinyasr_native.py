@@ -2,8 +2,9 @@
 
 The library is built from the project's C API (``scripts/build_tinyasr_dll.py``) and lives
 with the model files in ``MOLCHAT_TINYASR_DIR`` (default ``~/.molchat/tinyasr``). Its
-SHA-256 is checked against ``tinyasr.dll.sha256`` before anything is loaded: a library
-without that file, or with another hash, is not loaded.
+SHA-256 is checked against ``<library>.sha256`` (``tinyasr.dll.sha256`` on Windows,
+``libtinyasr.so.sha256`` on Linux, ``libtinyasr.dylib.sha256`` on macOS) before anything
+is loaded: a library without that file, or with another hash, is not loaded.
 
 Audio is mono, 16 kHz, float in [-1, 1]. This module accepts 16 kHz Int16 PCM (what the
 interface sends) or a 16-bit PCM WAV, which it converts, and nothing else. The library
@@ -29,8 +30,18 @@ from pathlib import Path
 from .stt import AUDIO_LIMIT, LANGS, STTError
 from .tinyasr import default_tinyasr_dir
 
-LIBRARY_NAME = "tinyasr.dll"
-LIBRARY_HASH_NAME = "tinyasr.dll.sha256"
+def native_library_name(platform: str | None = None) -> str:
+    """Platform-specific shared library filename produced by Cargo cdylib."""
+    target = platform or sys.platform
+    if target == "win32":
+        return "tinyasr.dll"
+    if target == "darwin":
+        return "libtinyasr.dylib"
+    return "libtinyasr.so"
+
+
+LIBRARY_NAME = native_library_name()
+LIBRARY_HASH_NAME = f"{LIBRARY_NAME}.sha256"
 MODEL_FILES = (("en-es-it-pt.tzf", "en-es-it-pt.tzf.gz"),)
 VAD_FILES = (("silero_vad.onnx", "silero_vad.onnx.gz"),)
 ERR_SIZE = 512
@@ -365,12 +376,14 @@ class _Engine:
             raise STTError(f"TinyASR no pudo iniciar el dictado en vivo: {self._error()}")
         return ctypes.c_void_p(handle)
 
-    def session_push(self, session: ctypes.c_void_p, samples: array.array) -> str | None:
-        raw = None
+    def session_push(self, session: ctypes.c_void_p, samples: array.array) -> list[str]:
+        events: list[str] = []
         for start in range(0, len(samples), _PUSH_SLICE):
             slice_ = samples[start:start + _PUSH_SLICE]
             raw = self.lib.tinyasr_session_push(session, _float_pointer(slice_), len(slice_))
-        return raw.decode("utf-8") if raw else None
+            if raw:
+                events.append(raw.decode("utf-8"))
+        return events
 
     def session_finish(self, session: ctypes.c_void_p) -> str | None:
         raw = self.lib.tinyasr_session_finish(session)
@@ -400,7 +413,8 @@ class _LiveSession:
     def push(self, samples: array.array) -> dict[str, str]:
         if samples:
             self._keep(samples)
-            apply_session_events(self.state, self.engine.session_push(self.handle, samples))
+            for raw_events in self.engine.session_push(self.handle, samples):
+                apply_session_events(self.state, raw_events)
         return session_snapshot(self.state)
 
     def _keep(self, samples: array.array) -> None:
@@ -418,7 +432,8 @@ class _LiveSession:
                 if full_text:
                     return {"committed": full_text, "partial": "", "text": full_text}
             if trailing:
-                self.push(trailing)
+                for raw_events in self.engine.session_push(self.handle, trailing):
+                    apply_session_events(self.state, raw_events)
             apply_session_events(self.state, self.engine.session_finish(self.handle))
             return session_snapshot(self.state)
         finally:
