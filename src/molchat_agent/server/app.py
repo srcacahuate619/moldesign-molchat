@@ -30,6 +30,7 @@ from starlette.routing import Route
 from .. import __version__
 from ..bridge import BridgeError
 from ..conversation.memory import Conversation, ConversationNotFound, PersistenciaFallida
+from ..server.settings_store import SettingsStore
 from ..conversation.case_selection import select_case
 from ..conversation.intents import KNOWN_SMILES, classify
 from ..conversation.tool_loop import Tool, run_tool_loop
@@ -146,6 +147,46 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
     need_plan = require("plan")
     need_cancel = require("cancel")
     need_transcribe = require("transcribe")
+
+    if state.settings is None:
+        state.settings = SettingsStore(None)
+
+    def _voice_enabled() -> bool:
+        return bool(state.settings.get("voice_enabled"))
+
+    def _voice_settings(session: Session) -> dict[str, Any]:
+        """Dictation as this session can use it: switched on, granted by the host, and with a motor."""
+        enabled = _voice_enabled()
+        granted = session.allows("transcribe")
+        kind = _stt_kind(state.stt)
+        reason = None if granted else "permiso"
+        if reason is None and kind == "none":
+            reason = "motor"
+        return {"enabled": enabled, "stt": kind, "available": enabled and reason is None,
+                "reason": reason}
+
+    async def voice_settings(request: Request) -> JSONResponse:
+        session = await need_read(request)
+        if request.method == "PUT":
+            payload = await read_json(request)
+            if (not isinstance(payload, dict) or set(payload) != {"enabled"}
+                    or type(payload["enabled"]) is not bool):
+                return _error(400, 'se requiere {"enabled": true|false}')
+            try:
+                state.settings.set("voice_enabled", payload["enabled"])
+            except PersistenciaFallida:
+                return _error(503, "No se pudo guardar el ajuste")
+            if not payload["enabled"] and state.voice_streams:
+                # Switching dictation off ends any dictation still open.
+                streamer = _find_streaming_stt(state.stt)
+                for stream_id in list(state.voice_streams):
+                    state.voice_streams.pop(stream_id, None)
+                    if streamer is not None:
+                        try:
+                            await streamer.cancel_stream(stream_id)
+                        except Exception:  # noqa: BLE001 - best effort
+                            pass
+        return JSONResponse(_voice_settings(session))
 
     def platform_token(request: Request) -> str | None:
         """The request's identity for platform calls, in hosted mode only.
@@ -1123,6 +1164,8 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
 
     async def transcribe(request: Request) -> JSONResponse:
         session = await need_transcribe(request)
+        if not _voice_enabled():
+            return _error(403, "el dictado está desactivado en los ajustes de MolChat")
         hosted_platform = state.hosted and state.bridge is not None
         if state.stt is None and not hosted_platform:
             return _error(503, "transcripción no disponible en este sidecar")
@@ -1194,6 +1237,8 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
 
     async def transcribe_stream_start(request: Request) -> JSONResponse:
         session = await need_transcribe(request)
+        if not _voice_enabled():
+            return _error(403, "el dictado está desactivado en los ajustes de MolChat")
         streamer = _find_streaming_stt(state.stt)
         if streamer is None:
             return _error(501, "transcripción en tiempo real no disponible con este motor STT")
@@ -1223,6 +1268,8 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
 
     async def transcribe_stream_chunk(request: Request) -> JSONResponse:
         session = await need_transcribe(request)
+        if not _voice_enabled():
+            return _error(403, "el dictado está desactivado en los ajustes de MolChat")
         streamer = _find_streaming_stt(state.stt)
         if streamer is None:
             return _error(501, "transcripción en tiempo real no disponible con este motor STT")
@@ -1265,6 +1312,8 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
 
     async def transcribe_stream_finish(request: Request) -> JSONResponse:
         session = await need_transcribe(request)
+        if not _voice_enabled():
+            return _error(403, "el dictado está desactivado en los ajustes de MolChat")
         streamer = _find_streaming_stt(state.stt)
         if streamer is None:
             return _error(501, "transcripción en tiempo real no disponible con este motor STT")
@@ -1405,6 +1454,7 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             Route("/v1/executions/{exec_id}", get_execution, methods=["GET"]),
             Route("/v1/executions/{exec_id}/events", execution_events, methods=["GET"]),
             Route("/v1/executions/{exec_id}/cancel", cancel_execution, methods=["POST"]),
+            Route("/v1/settings/voice", voice_settings, methods=["GET", "PUT"]),
             Route("/v1/transcribe", transcribe, methods=["POST"]),
             Route("/v1/transcribe/stream", transcribe_stream_start, methods=["POST"]),
             Route("/v1/transcribe/stream/{session_id}/chunk", transcribe_stream_chunk, methods=["POST"]),

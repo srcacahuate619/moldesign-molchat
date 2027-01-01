@@ -69,7 +69,7 @@ vi.mock("../lib/api", async (importOriginal) => {
   };
 });
 
-function renderChat(extra?: { openConversation?: { id: string; seq: number } | null; queuedPrompt?: { text: string; seq: number } | null }) {
+function renderChat(extra?: { openConversation?: { id: string; seq: number } | null; queuedPrompt?: { text: string; seq: number } | null; voiceAvailable?: boolean }) {
   return render(
     <Chat
       token="test-token"
@@ -77,6 +77,7 @@ function renderChat(extra?: { openConversation?: { id: string; seq: number } | n
       t={(key) => strings("es")[key]}
       openConversation={extra?.openConversation}
       queuedPrompt={extra?.queuedPrompt}
+      voiceAvailable={extra?.voiceAvailable}
       onSessionInvalid={() => {}}
     />,
   );
@@ -344,6 +345,15 @@ describe("Chat error turn with idempotent retry", () => {
     await screen.findByText(/no se permitió el acceso al micrófono/i);
     expect(screen.queryByText("Reintentar")).not.toBeInTheDocument();
     expect(mockStream).toHaveBeenCalledTimes(1);
+  });
+  it("hides the microphone while dictation is off, not granted, or without a motor", () => {
+    mockList.mockResolvedValue([]);
+    renderChat({ voiceAvailable: false });
+    expect(screen.queryByRole("button", { name: /grabar/i })).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/pregunta/i)).toBeInTheDocument();
+    cleanup();
+    renderChat();
+    expect(screen.getByRole("button", { name: /grabar/i })).toBeInTheDocument();
   });
   it("reports the actual host result for a case request", async () => {
     mockList.mockResolvedValue([]);

@@ -186,6 +186,16 @@ export interface ProviderSummary {
   active: { id: string; name: string; model: string; remote: boolean } | null;
 }
 
+export interface VoiceSettings {
+  /** Dictation is switched on in MolChat's settings. */
+  enabled: boolean;
+  /** This session can dictate: on, granted by the host, and with a motor. */
+  available: boolean;
+  /** Why it is not available: the host did not grant it, or there is no motor. */
+  reason: "permiso" | "motor" | null;
+  stt: string;
+}
+
 async function request(
   token: string,
   path: string,
@@ -247,6 +257,14 @@ export const api = {
   deleteSavedPlan: (t: string, id: string) =>
     request(t, `/v1/saved-plans/${encodeURIComponent(id)}`, { method: "DELETE" }),
   pubchemPermission: (t: string) => request(t, "/v1/pubchem/permission") as Promise<{ authorized: boolean; offline: boolean }>,
+  /** Dictation as this session can use it: switched on, granted by the host, and with a motor. */
+  getVoiceSettings: (t: string) => request(t, "/v1/settings/voice") as Promise<VoiceSettings>,
+  setVoiceSettings: (t: string, enabled: boolean) =>
+    request(t, "/v1/settings/voice", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }) as Promise<VoiceSettings>,
   setPubchemPermission: (t: string, grant: boolean) => request(t, "/v1/pubchem/permission", { method: grant ? "POST" : "DELETE" }) as Promise<{ authorized: boolean; offline: boolean }>,
   networkPermission: (
     t: string,

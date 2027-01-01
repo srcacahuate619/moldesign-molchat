@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, type VoiceSettings } from "../lib/api";
 import type { ExecutionMode } from "../lib/hostSession";
 import type { StringKey } from "../lib/i18n";
 import { ShieldIcon } from "./Icons";
@@ -10,6 +10,8 @@ export default function Settings({
   stt,
   executionMode = "review",
   onRequestExecutionMode,
+  voice,
+  onRequestVoiceEnabled,
   onRevoke,
 }: {
   token: string;
@@ -17,9 +19,24 @@ export default function Settings({
   stt: string;
   executionMode?: ExecutionMode;
   onRequestExecutionMode?: (mode: ExecutionMode) => void;
+  /** Dictation settings as the application last read them; absent while unknown. */
+  voice?: VoiceSettings | null;
+  /** Asks to switch dictation on or off. Rejects when the server refuses. */
+  onRequestVoiceEnabled?: (enabled: boolean) => Promise<void>;
   onRevoke: () => void;
 }) {
   const [pubchem, setPubchem] = useState<{ authorized: boolean; offline: boolean } | null>(null);
+  const [voiceError, setVoiceError] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+
+  const changeVoice = (enabled: boolean) => {
+    if (!onRequestVoiceEnabled || voiceBusy) return;
+    setVoiceBusy(true);
+    setVoiceError(false);
+    onRequestVoiceEnabled(enabled)
+      .catch(() => setVoiceError(true))
+      .finally(() => setVoiceBusy(false));
+  };
   const [chembl, setChembl] = useState<{ authorized: boolean; offline: boolean } | null>(null);
   const [rcsb, setRcsb] = useState<{ authorized: boolean; offline: boolean } | null>(null);
   const [rcsbSearch, setRcsbSearch] = useState<{ authorized: boolean; offline: boolean } | null>(null);
@@ -322,6 +339,38 @@ export default function Settings({
           ) : (
             <p className="muted" style={{ margin: 0, fontSize: 11.5 }}>
               {sttNote}
+            </p>
+          )}
+          <div className="settings-row" style={{ marginTop: 8 }}>
+            <div style={{ minWidth: 0 }}>
+              <strong style={{ fontSize: 12.5 }}>{t("settings.voiceDictation")}</strong>
+              <p className="muted" style={{ margin: "2px 0 0", fontSize: 11.5 }}>
+                {voice?.enabled === false ? t("settings.voiceOffNote") : t("settings.voiceOnNote")}
+              </p>
+              {voice?.enabled !== false && voice && !voice.available && voice.reason === "permiso" && (
+                <p className="muted" style={{ margin: "2px 0 0", fontSize: 11.5 }}>
+                  {t("settings.voiceNoPermission")}
+                </p>
+              )}
+            </div>
+            {onRequestVoiceEnabled && voice && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={voice.enabled}
+                aria-label={t("settings.voiceDictation")}
+                data-testid="settings-voice-switch"
+                disabled={voiceBusy}
+                className={voice.enabled ? "btn-ghost" : "btn-primary"}
+                onClick={() => changeVoice(!voice.enabled)}
+              >
+                {voice.enabled ? t("settings.voiceDisable") : t("settings.voiceEnable")}
+              </button>
+            )}
+          </div>
+          {voiceError && (
+            <p role="alert" className="error" style={{ margin: 0, fontSize: 11.5 }}>
+              {t("settings.voiceError")}
             </p>
           )}
         </div>

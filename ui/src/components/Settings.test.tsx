@@ -62,4 +62,71 @@ describe("Settings STT declaration", () => {
     renderSettings("none");
     expect(screen.getByText(/Sin transcripción disponible/)).toBeInTheDocument();
   });
+
+  it("switches dictation off and on only through the application, and says what off means", async () => {
+    const onRequestVoiceEnabled = vi.fn().mockResolvedValue(undefined);
+    const view = render(
+      <Settings
+        token="test-token"
+        t={(key) => strings("es")[key]}
+        stt="local"
+        voice={{ enabled: true, available: true, reason: null, stt: "local" }}
+        onRequestVoiceEnabled={onRequestVoiceEnabled}
+        onRevoke={() => {}}
+      />,
+    );
+    const toggle = screen.getByRole("switch", { name: "Micrófono para dictar" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(onRequestVoiceEnabled).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(onRequestVoiceEnabled).toHaveBeenCalledWith(false));
+
+    view.rerender(
+      <Settings
+        token="test-token"
+        t={(key) => strings("es")[key]}
+        stt="local"
+        voice={{ enabled: false, available: false, reason: null, stt: "local" }}
+        onRequestVoiceEnabled={onRequestVoiceEnabled}
+        onRevoke={() => {}}
+      />,
+    );
+    expect(screen.getByRole("switch", { name: "Micrófono para dictar" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText(/no hay botón de micrófono y el servidor rechaza/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("switch", { name: "Micrófono para dictar" }));
+    await waitFor(() => expect(onRequestVoiceEnabled).toHaveBeenCalledWith(true));
+  });
+
+  it("tells when MolDesign did not grant dictation to the session", () => {
+    render(
+      <Settings
+        token="test-token"
+        t={(key) => strings("es")[key]}
+        stt="local"
+        voice={{ enabled: true, available: false, reason: "permiso", stt: "local" }}
+        onRequestVoiceEnabled={vi.fn()}
+        onRevoke={() => {}}
+      />,
+    );
+    expect(screen.getByText(/MolDesign no concedió el dictado a esta sesión/)).toBeInTheDocument();
+  });
+
+  it("offers no switch before the settings are known, and reports when the server refuses", async () => {
+    renderSettings("local");
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+
+    const onRequestVoiceEnabled = vi.fn().mockRejectedValue(new Error("503"));
+    render(
+      <Settings
+        token="test-token"
+        t={(key) => strings("es")[key]}
+        stt="local"
+        voice={{ enabled: true, available: true, reason: null, stt: "local" }}
+        onRequestVoiceEnabled={onRequestVoiceEnabled}
+        onRevoke={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("switch", { name: "Micrófono para dictar" }));
+    await screen.findByText("No se pudo cambiar el ajuste de dictado.");
+  });
 });

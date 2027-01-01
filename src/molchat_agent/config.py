@@ -60,6 +60,7 @@ class MolChatConfig:
     cloud_stt_model: str = ""
     tinyasr_dir: Path = field(default_factory=lambda: Path.home() / ".molchat" / "tinyasr")
     tinyasr_beam: int = 4
+    settings_file: Path = field(default_factory=lambda: Path.home() / ".molchat" / "settings.json")
     consents_file: Path = field(default_factory=_default_consents_file)
     offline: bool = False
     host_secret: str | None = None  # shared HMAC secret with the MolDesign host
@@ -109,6 +110,7 @@ class MolChatConfig:
             "cloud_stt_model": self.cloud_stt_model or "(unset)",
             "tinyasr_dir": str(self.tinyasr_dir),
             "tinyasr_beam": str(self.tinyasr_beam),
+            "settings_file": str(self.settings_file),
             "consents_file": str(self.consents_file),
             "offline": str(self.offline),
             "host_secret": secret(self.host_secret),
@@ -193,6 +195,7 @@ def load_config(env: Mapping[str, str] | None = None) -> MolChatConfig:
         cloud_stt_model=text("MOLCHAT_CLOUD_STT_MODEL"),
         tinyasr_dir=Path(tinyasr_dir) if tinyasr_dir else Path.home() / ".molchat" / "tinyasr",
         tinyasr_beam=tinyasr_beam,
+        settings_file=Path(text("MOLCHAT_SETTINGS_FILE") or (Path.home() / ".molchat" / "settings.json")),
         consents_file=Path(consents) if consents else _default_consents_file(),
         offline=flag("MOLCHAT_OFFLINE"),
         host_secret=secret("MOLCHAT_HOST_SECRET"),

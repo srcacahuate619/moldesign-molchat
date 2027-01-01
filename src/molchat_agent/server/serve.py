@@ -28,6 +28,7 @@ from ..voice.tinyasr_native import TinyASRNativeSTT, native_tinyasr_ready
 from .app import create_app
 from .auth import mint, standalone_secret
 from .executions import ExecutionManager
+from .settings_store import SettingsStore
 from .state import ServerState
 
 DEFAULT_PORT = 8771
@@ -119,6 +120,7 @@ def build_server(config: MolChatConfig | None = None,
         provider_id=config.provider,
         executions=ExecutionManager(bridge, store),
         stt=_build_stt(config, bridge),
+        settings=SettingsStore(config.settings_file),
         hosted=bool(config.host_secret),
         bridge=bridge,
         output_dir=Path(os.environ.get("MOLCHAT_OUTPUT_DIR") or Path.home() / "MolDesign" / "MolChat" / "entregas"),

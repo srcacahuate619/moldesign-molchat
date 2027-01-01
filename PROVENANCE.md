@@ -1,5 +1,14 @@
 # Procedencia — MolChat Agent
 
+### src/molchat_agent/server/settings_store.py, tests/voice/test_voice_settings.py
+
+- Origen: código nuevo de este repositorio.
+- Commit de MolDesign: N/A.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: ninguno; se añade el ajuste de dictado (activado o desactivado) que el servidor guarda en disco y hace cumplir.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/voice/test_voice_settings.py.
+
 ### src/molchat_agent/voice/tinyasr_native.py, scripts/build_tinyasr_dll.py, tests/voice/test_tinyasr_native.py
 
 - Origen: código nuevo de este repositorio. La biblioteca que carga no viaja en él: se compila desde la API en C de dkaraush/tinyasr (Apache-2.0), con el commit fijado dentro de scripts/build_tinyasr_dll.py.

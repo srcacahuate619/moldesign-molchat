@@ -108,6 +108,7 @@ export default function Chat({
   lang,
   t,
   executionMode = "review",
+  voiceAvailable = true,
   onRequestExecutionMode,
   openConversation,
   queuedPrompt,
@@ -117,6 +118,8 @@ export default function Chat({
   lang: string;
   t: (key: StringKey) => string;
   executionMode?: ExecutionMode;
+  /** False hides the microphone: dictation is off in the settings, not granted, or without a motor. */
+  voiceAvailable?: boolean;
   onRequestExecutionMode?: (mode: ExecutionMode) => void;
   openConversation?: { id: string; seq: number } | null;
   queuedPrompt?: { text: string; seq: number } | null;
@@ -877,34 +880,35 @@ export default function Chat({
           }}
         >
           <div className="chat-input-row">
-            <VoiceButton
-              token={token}
-              lang={lang}
-              conversationId={activeIdRef.current}
-              t={t}
-              disabled={streaming}
-              resetSignal={voiceReset}
-              onRecordingStart={() => {
-                setError(null);
-                voicePrefixRef.current = input.trimEnd();
-                setDictating(true);
-              }}
-              onPartialTranscript={(liveText) => {
-                const prefix = voicePrefixRef.current ?? "";
-                const trimmed = liveText.trim();
-                const next = prefix && trimmed ? `${prefix} ${trimmed}` : trimmed || prefix;
-                setInput(next);
-                requestAnimationFrame(() => fitBox());
-              }}
-              onTranscript={(text) => {
-                setError(null);
-                const trimmed = text.trim();
-                const prefix = voicePrefixRef.current;
-                voicePrefixRef.current = null;
-                setDictating(false);
-                setInput((prev) => {
-                  if (prefix !== null) {
-                    return prefix && trimmed ? `${prefix} ${trimmed}` : trimmed || prefix;
+            {voiceAvailable && (
+              <VoiceButton
+                token={token}
+                lang={lang}
+                conversationId={activeIdRef.current}
+                t={t}
+                disabled={streaming}
+                resetSignal={voiceReset}
+                onRecordingStart={() => {
+                  setError(null);
+                  voicePrefixRef.current = input.trimEnd();
+                  setDictating(true);
+                }}
+                onPartialTranscript={(liveText) => {
+                  const prefix = voicePrefixRef.current ?? "";
+                  const trimmed = liveText.trim();
+                  const next = prefix && trimmed ? `${prefix} ${trimmed}` : trimmed || prefix;
+                  setInput(next);
+                  requestAnimationFrame(() => fitBox());
+                }}
+                onTranscript={(text) => {
+                  setError(null);
+                  const trimmed = text.trim();
+                  const prefix = voicePrefixRef.current;
+                  voicePrefixRef.current = null;
+                  setDictating(false);
+                  setInput((prev) => {
+                    if (prefix !== null) {
+                      return prefix && trimmed ? `${prefix} ${trimmed}` : trimmed || prefix;
                   }
                   return prev.trim() ? `${prev.trimEnd()} ${trimmed}` : trimmed;
                 });
@@ -917,13 +921,14 @@ export default function Chat({
                 voicePrefixRef.current = null;
                 setDictating(false);
               }}
-              onError={(message) => {
-                voicePrefixRef.current = null;
-                setDictating(false);
-                setLastText(null);
-                setError(message);
-              }}
-            />
+                onError={(message) => {
+                  voicePrefixRef.current = null;
+                  setDictating(false);
+                  setLastText(null);
+                  setError(message);
+                }}
+              />
+            )}
             <label>
               <span className="visually-hidden">{t("chat.input")}</span>
               <textarea

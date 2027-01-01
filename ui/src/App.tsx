@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type CatalogEntry, type ProviderSummary } from "./lib/api";
+import { api, type CatalogEntry, type ProviderSummary, type VoiceSettings } from "./lib/api";
 import { strings, type Locale, type StringKey } from "./lib/i18n";
 import {
   announceReady,
@@ -32,6 +32,7 @@ export default function App() {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [providerSummary, setProviderSummary] = useState<ProviderSummary | null>(null);
   const [stt, setStt] = useState("none");
+  const [voice, setVoice] = useState<VoiceSettings | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [openConversation, setOpenConversation] = useState<{ id: string; seq: number } | null>(null);
   const [queuedPrompt, setQueuedPrompt] = useState<{ text: string; seq: number } | null>(null);
@@ -50,6 +51,14 @@ export default function App() {
     }
     setExecutionMode(nextMode);
   }, []);
+
+  const handleRequestVoiceEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (!token) return;
+      setVoice(await api.setVoiceSettings(token, enabled));
+    },
+    [token],
+  );
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -75,6 +84,13 @@ export default function App() {
       setCatalog(await api.catalog(candidate)); // validates the session, nothing else
       const info = await api.version();
       setStt(typeof info.stt === "string" ? info.stt : "none");
+      // Until the settings answer, the microphone stays hidden: available only once it is known to be.
+      if (typeof api.getVoiceSettings === "function") {
+        void api
+          .getVoiceSettings(candidate)
+          .then(setVoice)
+          .catch(() => setVoice(null));
+      }
       void refreshProvider(candidate);
       sessionStorage.setItem(SESSION_KEY, candidate);
       connectedTokenRef.current = candidate;
@@ -99,6 +115,7 @@ export default function App() {
     connectedTokenRef.current = null;
     setToken(null);
     setProviderSummary(null);
+    setVoice(null);
     setReconnecting(false);
     setTab("chat");
     notifyHostDisconnected();
@@ -225,6 +242,7 @@ export default function App() {
           t={t}
           executionMode={executionMode}
           onRequestExecutionMode={handleRequestExecutionMode}
+          voiceAvailable={voice?.available ?? false}
           openConversation={openConversation}
           queuedPrompt={queuedPrompt}
           onSessionInvalid={sessionInvalid}
@@ -267,6 +285,8 @@ export default function App() {
           stt={stt}
           executionMode={executionMode}
           onRequestExecutionMode={handleRequestExecutionMode}
+          voice={voice}
+          onRequestVoiceEnabled={handleRequestVoiceEnabled}
           onRevoke={() => void disconnect()}
         />
       )}
