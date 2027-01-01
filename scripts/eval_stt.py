@@ -30,6 +30,7 @@ from molchat_agent.voice.local_whisper import (  # noqa: E402
 )
 from molchat_agent.voice.normalizer import load_default_normalizer  # noqa: E402
 from molchat_agent.voice.tinyasr import TinyASRSTT, is_tinyasr_ready  # noqa: E402
+from molchat_agent.voice.tinyasr_native import TinyASRNativeSTT, native_tinyasr_ready  # noqa: E402
 
 SKIP = 3
 
@@ -47,7 +48,9 @@ async def main_async(args: argparse.Namespace) -> int:
     terms = json.loads(terms_file.read_text(encoding="utf-8"))
     config = load_config()
     backends = []
-    if is_tinyasr_ready(config.tinyasr_dir):
+    if native_tinyasr_ready(config.tinyasr_dir):
+        backends.append(TinyASRNativeSTT(config.tinyasr_dir, beam=config.tinyasr_beam))
+    elif is_tinyasr_ready(config.tinyasr_dir):
         backends.append(TinyASRSTT(config.tinyasr_dir, beam=config.tinyasr_beam))
     if faster_whisper_available():
         backends.append(LocalWhisperSTT(config.whisper_model))

@@ -24,6 +24,7 @@ from ..voice.cloud_stt import CloudSTT
 from ..voice.local_whisper import ChainSTT, LocalWhisperSTT, faster_whisper_available
 from ..voice.moldesign_whisper import MolDesignWhisper
 from ..voice.tinyasr import TinyASRSTT, is_tinyasr_ready
+from ..voice.tinyasr_native import TinyASRNativeSTT, native_tinyasr_ready
 from .app import create_app
 from .auth import mint, standalone_secret
 from .executions import ExecutionManager
@@ -76,7 +77,10 @@ Hugging Face on first use without anyone asking for them. No backend -> None (50
                         api_key=config.cloud_stt_api_key,
                         model=config.cloud_stt_model)
     backends: list = []
-    if is_tinyasr_ready(config.tinyasr_dir):
+    if native_tinyasr_ready(config.tinyasr_dir):
+        # Native first: it needs neither Node.js nor a browser, so it is the one a user has.
+        backends.append(TinyASRNativeSTT(config.tinyasr_dir, beam=config.tinyasr_beam))
+    elif is_tinyasr_ready(config.tinyasr_dir):
         backends.append(TinyASRSTT(config.tinyasr_dir, beam=config.tinyasr_beam))
     if config.moldesign_token and not config.host_secret:
         backends.append(MolDesignWhisper(

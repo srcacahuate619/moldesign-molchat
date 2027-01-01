@@ -23,6 +23,7 @@ def test_only_loopback_binds():
 def test_modo_host_no_usa_token_fijo_heredado(tmp_path, monkeypatch):
     # Una variable del entorno no debe sustituir la sesión de la cuenta activa.
     monkeypatch.setattr('molchat_agent.server.serve.faster_whisper_available', lambda: False)
+    monkeypatch.setattr('molchat_agent.server.serve.native_tinyasr_ready', lambda *_a, **_kw: False)
     monkeypatch.setattr('molchat_agent.server.serve.is_tinyasr_ready', lambda *_a, **_kw: False)
     config = MolChatConfig(host_secret='test-host-secret', moldesign_token='test-old-token',
                            memory_file=tmp_path / 'mem.db', exec_store=tmp_path / 'exec.db',
@@ -33,6 +34,7 @@ def test_modo_host_no_usa_token_fijo_heredado(tmp_path, monkeypatch):
 
 
 def test_standalone_build_mints_a_verifiable_token(tmp_path, monkeypatch):
+    monkeypatch.setattr("molchat_agent.server.serve.native_tinyasr_ready", lambda *_a, **_kw: False)
     monkeypatch.setattr("molchat_agent.server.serve.is_tinyasr_ready", lambda *_a, **_kw: False)
     served = build_server(MolChatConfig(
         memory_file=tmp_path / "mem.db", exec_store=tmp_path / "exec.db"))
@@ -48,6 +50,7 @@ def test_standalone_build_mints_a_verifiable_token(tmp_path, monkeypatch):
 def test_tinyasr_selected_when_local_assets_exist(tmp_path, monkeypatch):
     from molchat_agent.voice.tinyasr import TinyASRSTT
 
+    monkeypatch.setattr("molchat_agent.server.serve.native_tinyasr_ready", lambda *_a, **_kw: False)
     monkeypatch.setattr("molchat_agent.server.serve.is_tinyasr_ready", lambda *_a, **_kw: True)
     monkeypatch.setattr("molchat_agent.server.serve.faster_whisper_available", lambda: False)
     served = build_server(MolChatConfig(
@@ -56,6 +59,23 @@ def test_tinyasr_selected_when_local_assets_exist(tmp_path, monkeypatch):
         tinyasr_dir=tmp_path / "tinyasr",
     ))
     assert isinstance(served.state.stt, TinyASRSTT)
+
+
+def test_native_tinyasr_is_preferred_over_the_node_worker(tmp_path, monkeypatch):
+    """The native library needs neither Node.js nor a browser: it is the one a user's machine has."""
+    from molchat_agent.voice.tinyasr import TinyASRSTT
+    from molchat_agent.voice.tinyasr_native import TinyASRNativeSTT
+
+    monkeypatch.setattr("molchat_agent.server.serve.native_tinyasr_ready", lambda *_a, **_kw: True)
+    monkeypatch.setattr("molchat_agent.server.serve.is_tinyasr_ready", lambda *_a, **_kw: True)
+    monkeypatch.setattr("molchat_agent.server.serve.faster_whisper_available", lambda: False)
+    served = build_server(MolChatConfig(
+        memory_file=tmp_path / "mem.db",
+        exec_store=tmp_path / "exec.db",
+        tinyasr_dir=tmp_path / "tinyasr",
+    ))
+    assert isinstance(served.state.stt, TinyASRNativeSTT)
+    assert not isinstance(served.state.stt, TinyASRSTT)
 
 
 def test_hosted_build_uses_shared_secret_and_no_token(tmp_path):
@@ -76,6 +96,7 @@ def test_hosted_mode_never_adds_faster_whisper(tmp_path, monkeypatch):
             created.append(self)
 
     monkeypatch.setattr("molchat_agent.server.serve.LocalWhisperSTT", _FakeLocalWhisper)
+    monkeypatch.setattr("molchat_agent.server.serve.native_tinyasr_ready", lambda *_a, **_kw: False)
     monkeypatch.setattr("molchat_agent.server.serve.is_tinyasr_ready", lambda *_a, **_kw: False)
     monkeypatch.setattr("molchat_agent.server.serve.faster_whisper_available", lambda: True)
 

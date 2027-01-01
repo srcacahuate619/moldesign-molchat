@@ -68,6 +68,7 @@ from ..tools import PlanValidationError, capability, catalog
 from ..voice.postprocess import VoiceNormalizationResult, normalize_voice_text
 from ..voice.stt import AUDIO_LIMIT, LANGS, STTError
 from ..voice.tinyasr import TinyASRSTT
+from ..voice.tinyasr_native import TinyASRNativeSTT
 from .auth import AuthError, Session, parse_bearer, verify
 from .events import SSE_HEADERS, encode_event
 from .executions import TERMINAL as EXEC_TERMINAL
@@ -2857,14 +2858,17 @@ def _find_streaming_stt(stt: Any) -> Any | None:
     return None
 
 
+_LOCAL_TINYASR = (TinyASRSTT, TinyASRNativeSTT)
+
+
 def _has_local_tinyasr(stt: Any) -> bool:
     """True when the sidecar's STT backend (or its ChainSTT) includes local TinyASR."""
     if stt is None:
         return False
-    if isinstance(stt, TinyASRSTT):
+    if isinstance(stt, _LOCAL_TINYASR):
         return True
     backends = getattr(stt, "_backends", None)
-    return bool(backends and any(isinstance(b, TinyASRSTT) for b in backends))
+    return bool(backends and any(isinstance(b, _LOCAL_TINYASR) for b in backends))
 
 
 def _stt_kind(stt: Any) -> str:

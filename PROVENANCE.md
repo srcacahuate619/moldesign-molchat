@@ -1,5 +1,14 @@
 # Procedencia — MolChat Agent
 
+### src/molchat_agent/voice/tinyasr_native.py, scripts/build_tinyasr_dll.py, tests/voice/test_tinyasr_native.py
+
+- Origen: código nuevo de este repositorio. La biblioteca que carga no viaja en él: se compila desde la API en C de dkaraush/tinyasr (Apache-2.0), con el commit fijado dentro de scripts/build_tinyasr_dll.py.
+- Commit de MolDesign: N/A.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: envoltorio ctypes y script de compilación. Del proyecto original sólo se cambia una línea del clon (el tipo de crate pasa a incluir `cdylib`); el código fuente no se modifica. El script deja la licencia Apache-2.0 de tinyasr junto a la biblioteca, que se distribuye por separado.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/voice/test_tinyasr_native.py (con la biblioteca real sólo si está instalada).
+
 ### src/molchat_agent/voice/normalizer.py, src/molchat_agent/voice/tinyasr.py, src/molchat_agent/voice/postprocess.py, tests/voice/test_normalizer.py, tests/voice/test_tinyasr.py, tests/voice/test_postprocess.py
 
 - Origen: código nuevo de este repositorio para transcripción local offline con TinyASR y normalización fonética/IUPAC química v2.1.
