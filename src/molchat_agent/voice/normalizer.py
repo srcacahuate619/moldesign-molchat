@@ -383,7 +383,7 @@ def _apply_acronyms_and_loanwords(text: str, changes: list[EditRecord], *, force
     # Includes Spanish connected-speech liaison (e.g. "ejecute Smalsi" -> "ejecutes Molcy")
     brand_unambiguous: list[tuple[str, str, str]] = [
         (r"\b(ejecute|use|abra|abra[sz]?|lance|corra|muestre)\s+s(?:mol\s*[cszk][iy]|mals[iy]|molcy|malcy|molky)\b", r"\1s Molcy", "brand_liaison"),
-        (r"\b(?:mol\s*design|moldesign|molde\s*sa[iy]n|moldisa[iy]n|mol\s*disa[iy]n|mole\s*design|mall\s*design|molde\s+sign|mol\s+de\s+sign|mall\s+de\s+sign|mold\s+design|mod\s+design|mod\s+de\s+sign|more\s+design)\b", "MolDesign", "brand_proper_noun"),
+        (r"\b(?:mol\s*design|moldesign|molde\s*sa[iy]n|moldisa[iy]n|mol\s*disa[iy]n|molde[sz]ing|molde[sz]ain|mole\s*design|mall\s*design|molde\s+sign|mol\s+de\s+sign|mall\s+de\s+sign|mold\s+design|mod\s+design|mod\s+de\s+sign|more\s+design)\b", "MolDesign", "brand_proper_noun"),
         (r"\b(?:mol\s*chat|molchat|mor\s*chat|morchat|molch[aá]t|mole\s*chat|mall\s*chat|mold\s*chat|mod\s*chat|mo\s+chat|mol\s+shad|mol\s+ch[aá]t)\b", "MolChat", "brand_proper_noun"),
         (r"\b(?:mol\s*dex|moldex|molde\s*ex|molde\s+x|mole\s*dex|mouldex|moldecks?|mold\s+decks?|mold\s*ex|mod\s*dex|moltex|moldes?\s+ex)\b", "Moldex", "brand_proper_noun"),
         (r"\b(?:s?molcy|mol\s*cy|s?molsi|mols[ií]|s?molci|mol\s+ci|s?molky|s?malcy|s?mals[iy]|malsey|molsey|mole\s*c|mol\s+sea|mol\s+see)\b", "Molcy", "brand_proper_noun"),

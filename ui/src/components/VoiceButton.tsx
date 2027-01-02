@@ -114,9 +114,10 @@ export default function VoiceButton({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetSignal]);
 
-  // Revoking microphone permission in Settings stops any live capture immediately.
+  // Revoking microphone permission in Settings stops any live capture AND aborts any
+  // in-flight startup (`getUserMedia` / `AudioWorklet`) immediately via `generation`.
   useEffect(() => {
-    if (!permissionGranted && active.current) {
+    if (!permissionGranted) {
       cancelActive();
       setWorking(false);
     }
@@ -254,6 +255,7 @@ export default function VoiceButton({
         onRecordingStart?.();
         setRecording(true);
       } catch (error) {
+        if (started !== generation.current) return;
         const errorName =
           typeof error === "object" && error !== null && "name" in error ? error.name : "";
         onRecordingCancel?.();

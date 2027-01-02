@@ -238,4 +238,52 @@ describe("VoiceButton", () => {
     expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button")).toHaveAttribute("data-permission", "prompt");
   });
+
+  it("aborts an in-flight startup when permissionGranted flips to false before getUserMedia resolves", async () => {
+    mockSupported.mockReturnValue(true);
+    mockStreamStart.mockResolvedValue({ session_id: "sid-race-1", lang: "es" });
+    mockStreamCancel.mockResolvedValue(undefined);
+    const stopLive = vi.fn().mockResolvedValue(new Int16Array());
+    let resolveLive!: (value: { stop: typeof stopLive }) => void;
+    mockStartLive.mockImplementation(
+      () => new Promise<{ stop: typeof stopLive }>((resolve) => { resolveLive = resolve; }),
+    );
+    const onError = vi.fn();
+    const view = render(
+      <VoiceButton
+        token="test-token"
+        lang="es"
+        t={(key) => strings("es")[key]}
+        disabled={false}
+        permissionGranted={true}
+        onTranscript={() => {}}
+        onError={onError}
+      />,
+    );
+
+    // Start recording: stream started, but getUserMedia / AudioWorklet is still pending.
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(mockStartLive).toHaveBeenCalledTimes(1));
+
+    // User revokes microphone permission in Settings BEFORE getUserMedia resolves.
+    view.rerender(
+      <VoiceButton
+        token="test-token"
+        lang="es"
+        t={(key) => strings("es")[key]}
+        disabled={false}
+        permissionGranted={false}
+        onTranscript={() => {}}
+        onError={onError}
+      />,
+    );
+
+    // Now getUserMedia finally resolves -> must immediately close handle & stay NOT recording.
+    resolveLive({ stop: stopLive });
+    await waitFor(() => expect(stopLive).toHaveBeenCalledTimes(1));
+    expect(mockStreamCancel).toHaveBeenCalledWith("test-token", "sid-race-1");
+    expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button")).toHaveAttribute("data-permission", "prompt");
+    expect(onError).not.toHaveBeenCalled();
+  });
 });
