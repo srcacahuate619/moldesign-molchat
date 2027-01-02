@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="372" viewBox="0 0 880 372" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <rect width="880" height="372" rx="12" fill="#0d1117" stroke="#30363d"/>
+  <text x="24" y="34" fill="#f0f6fc" font-size="16" font-weight="700">Measured Verification Surface — MolChat 1.0.4 (CI 9/9 Green)</text>
+  <text x="24" y="54" fill="#8b949e" font-size="11.5">All counts directly measured from the repository CI matrix (Python 3.11/3.12, Node 22, offline Docker --network none)</text>
+  <text x="24" y="102" fill="#e6edf3" font-size="12" font-weight="600">Python test suite (pytest)</text>
+  <rect x="290" y="88" width="270" height="20" rx="5" fill="#161b22" stroke="#30363d"/>
+  <rect x="290" y="88" width="270" height="20" rx="5" fill="#38bdf8"/>
+  <text x="574" y="102" fill="#c9d1d9" font-size="11.5">1,299 collected (67 voice · 0 failures in CI)</text>
+  <text x="24" y="146" fill="#e6edf3" font-size="12" font-weight="600">Keyless harness benchmark</text>
+  <rect x="290" y="132" width="270" height="20" rx="5" fill="#161b22" stroke="#30363d"/>
+  <rect x="290" y="132" width="270" height="20" rx="5" fill="#3fb950"/>
+  <text x="574" y="146" fill="#c9d1d9" font-size="11.5">220 / 220 checks × 3 repetitions</text>
+  <text x="24" y="190" fill="#e6edf3" font-size="12" font-weight="600">UI unit &amp; bridge tests (Vitest)</text>
+  <rect x="290" y="176" width="270" height="20" rx="5" fill="#161b22" stroke="#30363d"/>
+  <rect x="290" y="176" width="270" height="20" rx="5" fill="#a855f7"/>
+  <text x="574" y="190" fill="#c9d1d9" font-size="11.5">25 files · 148 / 148 passed</text>
+  <text x="24" y="234" fill="#e6edf3" font-size="12" font-weight="600">Adapter conformance runner</text>
+  <rect x="290" y="220" width="270" height="20" rx="5" fill="#161b22" stroke="#30363d"/>
+  <rect x="290" y="220" width="270" height="20" rx="5" fill="#2dd4bf"/>
+  <text x="574" y="234" fill="#c9d1d9" font-size="11.5">126 / 126 passed (MolDesign + Molcy)</text>
+  <text x="24" y="278" fill="#e6edf3" font-size="12" font-weight="600">Published evidence artifacts</text>
+  <rect x="290" y="264" width="270" height="20" rx="5" fill="#161b22" stroke="#30363d"/>
+  <rect x="290" y="264" width="270" height="20" rx="5" fill="#60a5fa"/>
+  <text x="574" y="278" fill="#c9d1d9" font-size="11.5">144 files SHA-256 verified · 0 errors</text>
+  <text x="24" y="322" fill="#e6edf3" font-size="12" font-weight="600">Live Muse Spark (initial + follow-up)</text>
+  <rect x="290" y="308" width="270" height="20" rx="5" fill="#161b22" stroke="#30363d"/>
+  <rect x="290" y="308" width="256" height="20" rx="5" fill="#f59e0b"/>
+  <text x="574" y="322" fill="#c9d1d9" font-size="11.5">68/72 initial + 6/6 targeted follow-up</text>
+  <text x="24" y="352" fill="#6e7681" font-size="10.5">Source: moldesign-molchat commit e3d5513 · PROVENANCE.md (104 entries coherent) · benchmarks/verify_artifacts.py (144 files)</text>
+</svg>
