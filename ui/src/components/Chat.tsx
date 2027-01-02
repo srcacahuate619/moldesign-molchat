@@ -385,7 +385,12 @@ export default function Chat({
       };
       aborter.current = openChatStream(
         token,
-        { text: trimmed, lang, ...(targetConvId ? { conversation_id: targetConvId } : {}) },
+        {
+          text: trimmed,
+          lang,
+          execution_mode: executionMode,
+          ...(targetConvId ? { conversation_id: targetConvId } : {}),
+        },
         (event) => {
           const kind = event["type"] as string;
           if (kind === "conversation") {
@@ -858,6 +863,7 @@ export default function Chat({
                       proposal={workflow}
                       token={token}
                       t={t}
+                      executionMode={executionMode}
                       onSessionInvalid={onSessionInvalid}
                       onSavePlan={saveWorkflowAsPlan}
                     />
@@ -1109,6 +1115,26 @@ export default function Chat({
                     <button
                       type="button"
                       role="menuitemradio"
+                      aria-checked={executionMode === "assisted"}
+                      className={`mode-option ${executionMode === "assisted" ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setModeMenuOpen(false);
+                        onRequestExecutionMode("assisted");
+                      }}
+                    >
+                      <span className="mode-option-icon" aria-hidden="true">⚖️</span>
+                      <span className="mode-option-body">
+                        <strong>
+                          {t("permissions.assistedTitle")}{" "}
+                          <span className="mode-option-tag">{t("permissions.assistedBadge")}</span>
+                        </strong>
+                        <span>{t("permissions.assistedDesc")}</span>
+                      </span>
+                      {executionMode === "assisted" && <span className="mode-option-check" aria-hidden="true">✓</span>}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
                       aria-checked={executionMode === "turbo"}
                       className={`mode-option ${executionMode === "turbo" ? "is-selected" : ""}`}
                       onClick={() => {
@@ -1134,14 +1160,22 @@ export default function Chat({
                 )}
                 <button
                   type="button"
-                  className={`mode-pill ${executionMode === "turbo" ? "is-turbo" : ""}`}
+                  className={`mode-pill ${executionMode === "turbo" ? "is-turbo" : executionMode === "assisted" ? "is-assisted" : ""}`}
                   data-testid="molchat-mode-trigger"
                   aria-haspopup="menu"
                   aria-expanded={modeMenuOpen}
                   onClick={() => setModeMenuOpen((open) => !open)}
                 >
-                  <span aria-hidden="true">{executionMode === "turbo" ? "⚡" : "🔒"}</span>
-                  <span>{executionMode === "turbo" ? t("permissions.turboTitle") : t("permissions.reviewTitle")}</span>
+                  <span aria-hidden="true">
+                    {executionMode === "turbo" ? "⚡" : executionMode === "assisted" ? "⚖️" : "🔒"}
+                  </span>
+                  <span>
+                    {executionMode === "turbo"
+                      ? t("permissions.turboTitle")
+                      : executionMode === "assisted"
+                        ? t("permissions.assistedTitle")
+                        : t("permissions.reviewTitle")}
+                  </span>
                   <span className="mode-pill-caret" aria-hidden="true">⌄</span>
                 </button>
               </div>

@@ -99,7 +99,11 @@ export default function Settings({
             <div style={{ minWidth: 0 }}>
               <strong style={{ fontSize: 12.5 }}>{t("permissions.actionsLabel")}</strong>
               <p className="muted" style={{ margin: "2px 0 0", fontSize: 11.5 }}>
-                {executionMode === "turbo" ? t("permissions.turboDesc") : t("permissions.reviewDesc")}
+                {executionMode === "turbo"
+                  ? t("permissions.turboDesc")
+                  : executionMode === "assisted"
+                    ? t("permissions.assistedDesc")
+                    : t("permissions.reviewDesc")}
               </p>
             </div>
             <select
@@ -108,11 +112,13 @@ export default function Settings({
               className="mode-select"
               value={executionMode}
               onChange={(event) => {
-                const next = event.target.value === "turbo" ? "turbo" : "review";
+                const raw = event.target.value;
+                const next: ExecutionMode = raw === "turbo" ? "turbo" : raw === "assisted" ? "assisted" : "review";
                 onRequestExecutionMode?.(next);
               }}
             >
               <option value="review">{t("permissions.reviewTitle")}</option>
+              <option value="assisted">{`${t("permissions.assistedTitle")} (${t("permissions.assistedBadge")})`}</option>
               <option value="turbo">{`${t("permissions.turboTitle")} (${t("permissions.turboFromSettings")})`}</option>
             </select>
           </div>

@@ -3,6 +3,7 @@ import { ApiError, api, runWorkflow, type TimelineStep, type WorkflowProposal } 
 import { createCaseInHost } from "../lib/caseHost";
 import { caseStatusInHost } from "../lib/caseStatusHost";
 import { evaluateCaseInHost } from "../lib/evaluationHost";
+import type { ExecutionMode } from "../lib/hostSession";
 import type { StringKey } from "../lib/i18n";
 import { auditPreparationInHost } from "../lib/preparationHost";
 import { assignReceptorInHost } from "../lib/receptorHost";
@@ -141,13 +142,14 @@ function summaryOf(value: unknown): Summary | null {
  * run), so it relays those requests exactly as a chat turn does, and shows each molecule as it is evaluated.
  */
 export default function IterationCard({
-  proposal, token, t, onSessionInvalid, onSavePlan,
+  proposal, token, t, onSessionInvalid, onSavePlan, executionMode = "review",
 }: {
   proposal: WorkflowProposal;
   token: string;
   t: (key: StringKey) => string;
   onSessionInvalid: () => void;
   onSavePlan?: (proposal: WorkflowProposal) => void;
+  executionMode?: ExecutionMode;
 }) {
   const [savedAsPlan, setSavedAsPlan] = useState(false);
   const [phase, setPhase] = useState<Phase>("pending");
@@ -156,6 +158,7 @@ export default function IterationCard({
   const [summary, setSummary] = useState<Summary | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const stop = useRef<(() => void) | null>(null);
+  const autoTriggered = useRef(false);
   const [timeline, setTimeline] = useState<Partial<Record<TimelineStep, StepView>>>({});
   const mark = (step: TimelineStep, state: StepState, detail: string | null = null) =>
     setTimeline((prev) => ({ ...prev, [step]: { state, detail } }));
@@ -311,6 +314,14 @@ export default function IterationCard({
     stop.current = runWorkflow(token, proposal.id, proposal.digest, onEvent, fail);
   };
 
+  // In Turbo mode, iteration plans auto-approve once on mount so nothing stalls waiting for a manual click.
+  useEffect(() => {
+    if (executionMode === "turbo" && phase === "pending" && !autoTriggered.current) {
+      autoTriggered.current = true;
+      approve();
+    }
+  }, [executionMode, phase]);
+
   const cancel = async () => {
     setProblem(null);
     try {
@@ -380,7 +391,7 @@ export default function IterationCard({
       )}
       {phase === "pending" && (
         <>
-          <p className="muted">{t("iteration.pending")}</p>
+          <p className="muted">{executionMode === "assisted" ? t("iteration.pendingAssisted") : t("iteration.pending")}</p>
           <div className="action-buttons">
             <button type="button" className="btn-primary" onClick={approve}>{t("iteration.approve")}</button>
             <button type="button" className="btn-ghost" onClick={() => void cancel()}>{t("iteration.cancel")}</button>
@@ -398,7 +409,11 @@ export default function IterationCard({
           </div>
         </>
       )}
-      {phase === "running" && <p role="status" className="muted">{message ?? t("iteration.running")}</p>}
+      {phase === "running" && (
+        <p role="status" className="muted">
+          {message ?? (executionMode === "turbo" ? t("iteration.autoRunning") : t("iteration.running"))}
+        </p>
+      )}
       {phase === "cancelled" && <p className="muted">{t("iteration.cancelled")}</p>}
       {phase === "interrupted" && <p role="alert" className="error">{t("iteration.interrupted")}</p>}
       {summary && (phase === "done" || phase === "interrupted") && (

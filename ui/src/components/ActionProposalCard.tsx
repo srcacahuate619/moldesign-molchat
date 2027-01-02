@@ -19,6 +19,13 @@ const KINDS = [
   "import_external_receptor",
 ];
 
+// Lightweight single-case proposals auto-confirmed in Assisted mode.
+// Heavy jobs (batch, selectivity, Molcy, variants) and external downloads still show Confirm/Cancel.
+const ASSISTED_AUTO_KINDS = new Set<string>([
+  "save_moldex",
+  "export_dossier",
+]);
+
 // Explicit allowlist of non-destructive proposal kinds eligible for Turbo auto-confirm (DEC-03).
 // Any future destructive kind stays outside this set and still requires manual confirmation.
 const TURBO_AUTO_KINDS = new Set<string>([
@@ -31,6 +38,12 @@ const TURBO_AUTO_KINDS = new Set<string>([
   "target_variant",
   "import_external_receptor",
 ]);
+
+function shouldAutoConfirm(kind: string, executionMode: ExecutionMode): boolean {
+  if (executionMode === "turbo") return TURBO_AUTO_KINDS.has(kind);
+  if (executionMode === "assisted") return ASSISTED_AUTO_KINDS.has(kind);
+  return false;
+}
 
 /** Keep only well-formed proposals: the card renders what the sidecar says, so it checks the shape first. */
 export function validProposals(value: unknown): ActionProposal[] {
@@ -100,19 +113,20 @@ export default function ActionProposalCard({
     }
   };
 
-  // DEC-03: when the host explicitly authorized Turbo mode, auto-confirm allowlisted non-destructive proposals once.
+  const autoConfirmEligible = shouldAutoConfirm(proposal.kind, executionMode);
+
+  // DEC-03: auto-confirm proposals eligible for the active host-authorized execution mode once.
   // Backend hard gates (MOLDESIGN_OFFLINE=1, red.py, 409 SITIO_NO_DETECTADO) still run on every execution.
   useEffect(() => {
     if (
-      executionMode === "turbo"
+      autoConfirmEligible
       && phase === "pending"
-      && TURBO_AUTO_KINDS.has(proposal.kind)
       && !autoTriggered.current
     ) {
       autoTriggered.current = true;
       void run("confirm");
     }
-  }, [executionMode, phase, proposal.kind]);
+  }, [autoConfirmEligible, phase]);
 
   const done = outcome !== null && ["started", "saved", "completed", "exported", "created", "imported"].includes(outcome.status);
   const jobId = outcome?.status === "started" && typeof outcome.job_id === "string" ? outcome.job_id : null;
@@ -146,7 +160,9 @@ export default function ActionProposalCard({
       <ul>{proposal.lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
       {phase === "pending" || phase === "running" ? (
         <>
-          <p className="muted">{t("action.pending")}</p>
+          <p className="muted">
+            {phase === "running" && autoConfirmEligible ? t("action.autoRunning") : t("action.pending")}
+          </p>
           <div className="action-buttons">
             <button type="button" disabled={phase === "running"} onClick={() => void run("confirm")}>
               {phase === "running" ? t("action.running") : t("action.confirm")}

@@ -102,6 +102,35 @@ describe("ActionProposalCard", () => {
     fireEvent.click(screen.getByText("Confirmar"));
     await waitFor(() => expect(invalid).toHaveBeenCalledTimes(1));
   });
+
+  it("in Assisted mode, asks explicit confirmation for external downloads and heavy jobs, but auto-confirms lightweight case actions", async () => {
+    const external = { id: "p-ext", kind: "import_external_receptor" as const, title: "Importar receptor externo (3CCZ)", lines: ["RCSB PDB"] };
+    render(<ActionProposalCard proposal={external} token="test-token" t={t} executionMode="assisted" onSessionInvalid={() => {}} />);
+    expect(screen.getByText("Confirmar")).toBeInTheDocument();
+    expect(screen.getByText("Cancelar")).toBeInTheDocument();
+    expect(mockConfirm).not.toHaveBeenCalled();
+
+    cleanup();
+    const batch = { id: "p-batch", kind: "batch_screening" as const, title: "Lanzar cribado por lotes (Batch)", lines: ["4 moléculas"] };
+    render(<ActionProposalCard proposal={batch} token="test-token" t={t} executionMode="assisted" onSessionInvalid={() => {}} />);
+    expect(screen.getByText("Confirmar")).toBeInTheDocument();
+    expect(mockConfirm).not.toHaveBeenCalled();
+
+    cleanup();
+    mockConfirm.mockResolvedValueOnce({ id: "p-save", state: "done", outcome: { status: "saved", message: "Corrida guardada en Moldex." } });
+    const save = { id: "p-save", kind: "save_moldex" as const, title: "Guardar en Moldex", lines: ["Corrida t-1"] };
+    render(<ActionProposalCard proposal={save} token="test-token" t={t} executionMode="assisted" onSessionInvalid={() => {}} />);
+    await waitFor(() => expect(mockConfirm).toHaveBeenCalledExactlyOnceWith("test-token", "p-save"));
+    await screen.findByText("Corrida guardada en Moldex.");
+  });
+
+  it("in Turbo mode, auto-confirms external downloads and heavy jobs once without waiting for a click", async () => {
+    mockConfirm.mockResolvedValueOnce({ id: "p-ext2", state: "done", outcome: { status: "imported", message: "Receptor importado como USR_FBC2B4." } });
+    const external = { id: "p-ext2", kind: "import_external_receptor" as const, title: "Importar receptor externo (3CCZ)", lines: ["RCSB PDB"] };
+    render(<ActionProposalCard proposal={external} token="test-token" t={t} executionMode="turbo" onSessionInvalid={() => {}} />);
+    await waitFor(() => expect(mockConfirm).toHaveBeenCalledExactlyOnceWith("test-token", "p-ext2"));
+    await screen.findByText("Receptor importado como USR_FBC2B4.");
+  });
 });
 
 describe("validProposals", () => {

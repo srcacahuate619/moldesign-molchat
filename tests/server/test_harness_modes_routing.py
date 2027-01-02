@@ -1,0 +1,389 @@
+"""Tests for 3-tier execution modes (review / assisted / turbo), honest copy,
+strict Evaluation-tab routing without mandatory threshold, and first-try receptor assignment."""
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from molchat_agent.bridge import MolDesignBridge
+from molchat_agent.config import MolChatConfig
+from molchat_agent.conversation.memory import MemoryStore
+from molchat_agent.conversation.product_actions import (
+    BATCH,
+    DOSSIER,
+    IMPORT_EXTERNAL,
+    SAVE,
+    Proposal,
+    proposal_answer,
+    valid_execution_mode,
+    will_auto_approve_workflow,
+    will_auto_confirm,
+)
+from molchat_agent.providers import build_registry
+from molchat_agent.server.app import create_app
+from molchat_agent.server.auth import mint
+from molchat_agent.server.settings_store import SettingsStore
+from molchat_agent.server.state import ServerState
+from molchat_agent.workflows.iteration import IterationSpec, judge
+from molchat_agent.workflows.service import WorkflowProposal, workflow_answer
+from molchat_agent.workflows.tool import requests_evaluation_tab, requires_workflow_approval
+
+SECRET = b"test-secret-0123456789abcdef0123456789abcdef"
+
+
+def _events(response: httpx.Response) -> list[dict]:
+    out = []
+    for block in response.text.split("\n\n"):
+        for line in block.splitlines():
+            if line.startswith("data: "):
+                out.append(json.loads(line[6:]))
+    return out
+
+
+class _StubBackend:
+    async def properties(self, smiles: str) -> dict:
+        return {"status": "ok", "canonical_smiles": smiles, "properties": {}}
+
+
+def _state_for(tmp_path, host_handler=None):
+    reg = build_registry(MolChatConfig())
+    reg.set_active("fake")
+    bridge = None
+    if host_handler is not None:
+        bridge = MolDesignBridge(
+            "http://127.0.0.1:8000",
+            client=httpx.AsyncClient(transport=httpx.MockTransport(host_handler), base_url="http://127.0.0.1:8000"),
+        )
+    state = ServerState(
+        secret=SECRET,
+        registry=reg,
+        memory=MemoryStore(tmp_path / "mem.db"),
+        backend=_StubBackend(),
+        allowed_origins=(),
+        settings=SettingsStore(tmp_path / "settings.json"),
+        hosted=True,
+        bridge=bridge,
+    )
+
+    async def _reg_for_turn(_token):
+        return reg
+
+    state.registro_de_turno = _reg_for_turn
+    token = mint(SECRET, "user-1", {"read", "chat", "plan", "approve", "cancel"}, 3600)
+    return state, reg, {"Authorization": f"Bearer {token}", "X-MolDesign-Token": "host-tok"}
+
+
+def test_execution_mode_helpers_and_honest_proposal_copy():
+    assert valid_execution_mode(None) == "review"
+    assert valid_execution_mode("assisted") == "assisted"
+    assert valid_execution_mode("turbo") == "turbo"
+    assert valid_execution_mode("invalid") == "review"
+
+    assert not will_auto_confirm(SAVE, "review")
+    assert will_auto_confirm(SAVE, "assisted")
+    assert will_auto_confirm(DOSSIER, "assisted")
+    assert not will_auto_confirm(IMPORT_EXTERNAL, "assisted")
+    assert not will_auto_confirm(BATCH, "assisted")
+    assert will_auto_confirm(IMPORT_EXTERNAL, "turbo")
+    assert will_auto_confirm(BATCH, "turbo")
+
+    assert not will_auto_approve_workflow("review")
+    assert not will_auto_approve_workflow("assisted")
+    assert will_auto_approve_workflow("turbo")
+
+    p_import = Proposal("1", "u", "c", IMPORT_EXTERNAL, {}, {"title": "Importar receptor externo (3CCZ)", "lines": []}, 9999)
+    p_save = Proposal("2", "u", "c", SAVE, {}, {"title": "Guardar en Moldex", "lines": []}, 9999)
+
+    txt_assisted_import = proposal_answer([p_import], execution_mode="assisted")
+    assert "Todavía no se hizo nada" in txt_assisted_import
+
+    txt_assisted_save = proposal_answer([p_save], execution_mode="assisted")
+    assert "automáticamente" in txt_assisted_save
+    assert "Todavía no se hizo nada" not in txt_assisted_save
+
+    txt_turbo_import = proposal_answer([p_import], execution_mode="turbo")
+    assert "En modo Turbo" in txt_turbo_import
+    assert "automáticamente" in txt_turbo_import
+    assert "Todavía no se hizo nada" not in txt_turbo_import
+
+
+def test_threshold_free_iteration_spec_and_routing_guards():
+    assert requests_evaluation_tab("Necesito que en la pestaña evaluación me hagas un pequeño cribado virtual")
+    assert not requests_evaluation_tab("Hazme un cribado virtual contra 8T69 con 4 moléculas")
+    assert requires_workflow_approval("Necesito que en la pestaña evaluación me hagas un pequeño cribado virtual")
+
+    spec = IterationSpec.from_dict({
+        "case_name": "VMAT2 serie",
+        "pdb_id": "8T69",
+        "molecules": [{"name": "A", "smiles": "CCO"}, {"name": "B", "smiles": "CCN"}],
+    })
+    assert spec.threshold_kcal is None
+    assert spec.stop == "all"
+    assert spec.save is False
+    lines = spec.card_lines()
+    assert any("sin umbral" in line.lower() for line in lines)
+
+    outcome, _ = judge(spec, -7.2, "passed")
+    assert outcome == "qualifies"
+    outcome_near, _ = judge(spec, -7.2, "failed")
+    assert outcome_near == "near"
+
+    wf = WorkflowProposal("a" * 32, "u", "c", spec, 9999)
+    ans_assisted = workflow_answer(wf, execution_mode="assisted", evaluation_tab_hint=True)
+    assert "Para un mayor cribado utiliza la pestaña Batch" in ans_assisted
+    assert "Todavía no se evaluó nada" in ans_assisted
+
+    ans_turbo = workflow_answer(wf, execution_mode="turbo", evaluation_tab_hint=True)
+    assert "En modo Turbo" in ans_turbo
+    assert "automáticamente" in ans_turbo
+    assert "Todavía no se evaluó nada" not in ans_turbo
+    assert "Para un mayor cribado utiliza la pestaña Batch" in ans_turbo
+
+
+@pytest.mark.asyncio
+async def test_evaluation_tab_request_blocks_batch_tool_and_builds_threshold_free_plan(tmp_path, monkeypatch):
+    state, reg, headers = _state_for(tmp_path, lambda _req: httpx.Response(200, json=[]))
+    seen_tools: list[str] = []
+
+    async def model(messages, tools):
+        if messages[-1]["role"] == "user":
+            seen_tools.extend(t["function"]["name"] for t in tools)
+            return {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "p1",
+                    "type": "function",
+                    "function": {
+                        "name": "propose_iteration",
+                        "arguments": json.dumps({
+                            "case_name": "Caso VMAT2",
+                            "pdb_id": "8T69",
+                            "molecules": [{"name": "Adrenalina", "smiles": "CNC[C@H](O)c1ccc(O)c(O)c1"}],
+                        }),
+                    },
+                }],
+            }
+        return {"role": "assistant", "content": "Listo."}
+
+    monkeypatch.setattr(reg.get("fake"), "chat_with_tools", model, raising=False)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(state, allowed_hosts=("testserver",))),
+        base_url="http://testserver",
+    ) as client:
+        res = await client.post(
+            "/v1/chat",
+            headers=headers,
+            json={
+                "text": "Necesito que en la pestaña evaluación me hagas un pequeño cribado virtual contra 8T69",
+                "execution_mode": "assisted",
+            },
+        )
+    ev = _events(res)
+    assert "propose_batch_screening" not in seen_tools
+    assert "propose_iteration" in seen_tools
+    result = next(e["result"] for e in ev if e["type"] == "result")
+    assert len(result["workflow_proposals"]) == 1
+    assert "Para un mayor cribado utiliza la pestaña Batch" in result["text"]
+
+
+@pytest.mark.asyncio
+async def test_turbo_mode_honest_external_import_message(tmp_path, monkeypatch):
+    def host(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/red/estado":
+            return httpx.Response(200, json={"destinos": [{"id": "rcsb-archivos", "autorizado": True}]})
+        return httpx.Response(200, json=[])
+
+    state, reg, headers = _state_for(tmp_path, host)
+    tool_outputs: list[dict] = []
+
+    async def model(messages, tools):
+        if messages[-1]["role"] == "user":
+            return {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "imp1",
+                    "type": "function",
+                    "function": {
+                        "name": "propose_external_receptor_import",
+                        "arguments": json.dumps({
+                            "source": "rcsb",
+                            "identifier": "3CCZ",
+                            "name": "HMGCR 3CCZ",
+                            "chain_id": "A",
+                        }),
+                    },
+                }],
+            }
+        tool_outputs.append(json.loads(messages[-1]["content"]))
+        return {"role": "assistant", "content": "Importación en marcha en modo Turbo."}
+
+    monkeypatch.setattr(reg.get("fake"), "chat_with_tools", model, raising=False)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(state, allowed_hosts=("testserver",))),
+        base_url="http://testserver",
+    ) as client:
+        res = await client.post(
+            "/v1/chat",
+            headers=headers,
+            json={"text": "Importa 3CCZ desde RCSB", "execution_mode": "turbo"},
+        )
+    ev = _events(res)
+    assert tool_outputs and tool_outputs[0]["status"] == "auto_confirming"
+    result = next(e["result"] for e in ev if e["type"] == "result")
+    assert "En modo Turbo" in result["text"]
+    assert "Todavía no se hizo nada" not in result["text"]
+
+
+@pytest.mark.asyncio
+async def test_assign_receptor_succeeds_first_try_for_imported_receptor_and_uuid_and_readiness(tmp_path, monkeypatch):
+    def host(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/targets/":
+            return httpx.Response(200, json=[
+                {"id": "6e0e124c-164b-47b1-9bd3-d83d59a74eae", "pdb_id": "USR_FBC2B4", "name": "HMGCR (3CCZ)", "disponible": True, "seccion_catalogo": "propio"},
+                {"id": "11111111-1111-1111-1111-111111111111", "pdb_id": "8T69", "name": "VMAT2", "disponible": True, "seccion_catalogo": "verificado"},
+            ])
+        if req.url.path == "/evaluation/preflight":
+            return httpx.Response(200, json={"overall_status": "ok", "checks": []})
+        return httpx.Response(200, json={})
+
+    state, reg, headers = _state_for(tmp_path, host)
+    conv_id = state.memory.create_conversation("user-1")
+    state.memory.add_message(
+        conv_id,
+        "user-1",
+        "assistant",
+        "Importar receptor externo: receptor importado en «Tus receptores» como USR_FBC2B4 («HMGCR (3CCZ)», privado y sin calibrar).",
+    )
+
+    # Case A: user replies "si, acepto" referencing freshly imported USR_FBC2B4 -> should dispatch immediately!
+    captured_dispatches: list[str] = []
+
+    async def model_imported(messages, tools):
+        if messages[-1]["role"] == "user":
+            return {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "a1",
+                    "type": "function",
+                    "function": {"name": "assign_case_receptor", "arguments": json.dumps({"case_name": "caso1", "pdb_id": "USR_FBC2B4"})},
+                }],
+            }
+        return {"role": "assistant", "content": "Asignado."}
+
+    monkeypatch.setattr(reg.get("fake"), "chat_with_tools", model_imported, raising=False)
+    app = create_app(state, allowed_hosts=("testserver",))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        # Resolve the pending host future asynchronously when case_receptor is queued
+        import asyncio
+
+        async def auto_reply():
+            for _ in range(50):
+                if state.receptor_requests:
+                    rid, (_sub, fut) = next(iter(state.receptor_requests.items()))
+                    captured_dispatches.append(rid)
+                    if not fut.done():
+                        fut.set_result({"status": "applied"})
+                    return
+                await asyncio.sleep(0.01)
+
+        task = asyncio.create_task(auto_reply())
+        res = await client.post("/v1/chat", headers=headers, json={"text": "si, acepto", "conversation_id": conv_id})
+        await task
+    ev = _events(res)
+    case_rec_events = [e for e in ev if e.get("type") == "case_receptor"]
+    assert len(case_rec_events) == 1
+    assert case_rec_events[0]["pdb_id"] == "USR_FBC2B4"
+
+    # Case B: brand-new conversation, user asks for "el receptor verificado", model checks readiness then assigns 8T69
+    async def model_readiness(messages, tools):
+        if messages[-1]["role"] == "user":
+            return {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "r1",
+                    "type": "function",
+                    "function": {"name": "check_receptor_readiness", "arguments": json.dumps({"pdb_id": "8T69"})},
+                }],
+            }
+        if messages[-1].get("tool_call_id") == "r1":
+            return {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "a2",
+                    "type": "function",
+                    "function": {"name": "assign_case_receptor", "arguments": json.dumps({"case_name": "caso2", "pdb_id": "8T69"})},
+                }],
+            }
+        return {"role": "assistant", "content": "Asignado 8T69."}
+
+    monkeypatch.setattr(reg.get("fake"), "chat_with_tools", model_readiness, raising=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        async def auto_reply2():
+            for _ in range(100):
+                if state.receptor_requests:
+                    _rid, (_sub, fut) = next(iter(state.receptor_requests.items()))
+                    if not fut.done():
+                        fut.set_result({"status": "applied"})
+                    return
+                await asyncio.sleep(0.01)
+
+        task2 = asyncio.create_task(auto_reply2())
+        res2 = await client.post("/v1/chat", headers=headers, json={"text": "asigna el receptor verificado al caso caso2"})
+        await task2
+    ev2 = _events(res2)
+    case_rec_events2 = [e for e in ev2 if e.get("type") == "case_receptor"]
+    assert len(case_rec_events2) == 1
+    assert case_rec_events2[0]["pdb_id"] == "8T69"
+
+    # Case C: model passes UUID returned by search_receptors -> normalized to USR_FBC2B4
+    async def model_uuid(messages, tools):
+        if messages[-1]["role"] == "user":
+            return {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "s1",
+                    "type": "function",
+                    "function": {"name": "search_receptors", "arguments": json.dumps({"query": "3CCZ"})},
+                }],
+            }
+        if messages[-1].get("tool_call_id") == "s1":
+            return {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "a3",
+                    "type": "function",
+                    "function": {
+                        "name": "assign_case_receptor",
+                        "arguments": json.dumps({"case_name": "caso3", "pdb_id": "6e0e124c-164b-47b1-9bd3-d83d59a74eae"}),
+                    },
+                }],
+            }
+        return {"role": "assistant", "content": "Asignado."}
+
+    monkeypatch.setattr(reg.get("fake"), "chat_with_tools", model_uuid, raising=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        async def auto_reply3():
+            for _ in range(100):
+                if state.receptor_requests:
+                    _rid, (_sub, fut) = next(iter(state.receptor_requests.items()))
+                    if not fut.done():
+                        fut.set_result({"status": "applied"})
+                    return
+                await asyncio.sleep(0.01)
+
+        task3 = asyncio.create_task(auto_reply3())
+        res3 = await client.post("/v1/chat", headers=headers, json={"text": "busca 3CCZ y asígnalo a caso3"})
+        await task3
+    ev3 = _events(res3)
+    case_rec_events3 = [e for e in ev3 if e.get("type") == "case_receptor"]
+    assert len(case_rec_events3) == 1
+    assert case_rec_events3[0]["pdb_id"] == "USR_FBC2B4"

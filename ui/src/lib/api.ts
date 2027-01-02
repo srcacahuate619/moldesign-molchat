@@ -451,7 +451,7 @@ export function runWorkflow(
 /** Open an SSE POST stream; returns an aborter. Events flow to onEvent. */
 export function openChatStream(
   token: string,
-  body: { text: string; conversation_id?: string; lang?: string },
+  body: { text: string; conversation_id?: string; lang?: string; execution_mode?: "review" | "assisted" | "turbo" },
   onEvent: (event: Record<string, unknown>) => void,
   onError: (error: Error) => void,
 ): () => void {

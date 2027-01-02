@@ -53,14 +53,16 @@ from ..conversation.product_actions import (ACTIONS_GUIDANCE, Proposal, get_batc
                                             propose_batch_screening_tool, propose_dossier_export_tool,
                                             propose_external_receptor_import_tool, propose_selectivity_panel_tool,
                                             propose_target_variant_tool, run_proposal,
-                                            save_to_moldex_tool, view as proposal_view)
+                                            save_to_moldex_tool, valid_execution_mode, view as proposal_view,
+                                            will_auto_approve_workflow, will_auto_confirm)
 from ..lang import current as current_lang, tr, using, valid as valid_lang
 from ..workflows.notebook import build_turn_notebook, now_iso, pdf_available, render_turn_markdown, render_turn_pdf
 from ..workflows.run_record import molecule_source
 from ..workflows.service import (HostRelay, PlatformHttp, WorkflowProposal, complete_video, execute as execute_workflow, new_workflow,
                                  video_pending,
                                  workflow_answer, workflow_outcome_text)
-from ..workflows.tool import ITERATION_GUIDANCE, propose_iteration_tool, requires_workflow_approval
+from ..workflows.tool import (ITERATION_GUIDANCE, propose_iteration_tool, requests_evaluation_tab,
+                              requires_workflow_approval)
 from ..conversation.tools import PlatformBackend
 from ..plan import Plan
 from ..providers.base import PlanContractError, ProviderDisabled, ProviderError
@@ -304,6 +306,7 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         if conv_id is not None and not isinstance(conv_id, str):
             return _error(400, "conversation_id no válido")
         lang = valid_lang(payload.get("lang"))  # the language MolDesign shows; Spanish when the interface sent none
+        execution_mode = valid_execution_mode(payload.get("execution_mode"))
         registro = await state.registro_de_turno(platform_token(request))
         engine = state.engine_for(session.sub, platform_token(request), registro)
         if conv_id is None:
@@ -323,7 +326,8 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
                     provider = registro.get(registro.active_id)
                     if hasattr(provider, "chat_with_tools"):
                         async for event in _harness_turn(state, registro, provider, session.sub,
-                                                          conv_id, text, platform_token(request)):
+                                                          conv_id, text, platform_token(request),
+                                                          execution_mode=execution_mode):
                             yield encode_event(event)
                         return
                 if state.hosted and classify(text).name == "case_action":
@@ -641,7 +645,9 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         numbers: list[float] = []
         if workflow.outcome is not None:
             numbers = [r.affinity_kcal for r in workflow.outcome.records if r.affinity_kcal is not None]
-            numbers += [float(workflow.spec.threshold_kcal), abs(float(workflow.spec.threshold_kcal)), float(len(workflow.spec.molecules))]
+            if workflow.spec.threshold_kcal is not None:
+                numbers += [float(workflow.spec.threshold_kcal), abs(float(workflow.spec.threshold_kcal))]
+            numbers.append(float(len(workflow.spec.molecules)))
         text = workflow_outcome_text(workflow) if workflow.summary and workflow.summary.get("counts") is not None else tr(
             "Iteración interrumpida: no se pudo confirmar todo lo que ocurrió; revisa MolDesign antes de repetirlo.",
             "Iteration interrupted: not everything that happened could be confirmed; check MolDesign before repeating it.")
@@ -1564,15 +1570,20 @@ def _stored_numbers(messages: list[dict[str, Any]]) -> set[float]:
 
 
 async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner: str,
-                        conv_id: str, text: str, token: str | None) -> AsyncIterator[dict[str, Any]]:
+                        conv_id: str, text: str, token: str | None,
+                        *, execution_mode: str = "review") -> AsyncIterator[dict[str, Any]]:
     """Model-first conversation. MolChat owns tools; product changes use the host."""
     started = time.monotonic()
+    execution_mode = valid_execution_mode(execution_mode)
+    eval_tab_requested = requests_evaluation_tab(text)
     state.memory.clear_harness_pending(conv_id, owner)
     refs: list[dict[str, Any]] = []
     turn_pubchem_refs: list[dict[str, Any]] = []
     extra_external_refs: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
     receptor_results: list[dict[str, Any]] = []
+    readiness_receptors: list[dict[str, Any]] = []
+    conversation_receptors: set[str] = set()
     random_receptor_results: list[dict[str, Any]] = []
     comparison_cids: list[int] = []
     #: Differences with PubChem that a MolDesign variant reproduces (or fails to), written by the host.
@@ -1795,16 +1806,64 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             return {"status": "unknown", "message": "El plan requiere aprobación antes de asignar un receptor."}
         if receptor_started:
             return {"status": "unknown"}
+        # If the model passed the catalog's internal UUID `id` instead of `pdb_id`, resolve it from this turn's search.
+        for result in receptor_results:
+            receptors = result.get("receptors") or []
+            if len(receptors) == 1 and str(receptors[0].get("id", "")).upper() == pdb_id:
+                resolved = str(receptors[0].get("pdb_id", "")).strip().upper()
+                if resolved:
+                    pdb_id = resolved
+                    break
         explicit_id = re.search(r"(?<![\w-])" + re.escape(pdb_id) + r"(?![\w-])", text, re.I) is not None
-        unique_search = any(result.get("total") == 1 and len(result.get("receptors", [])) == 1
-                            and str(result["receptors"][0].get("pdb_id", "")).upper() == pdb_id
-                            for result in receptor_results)
+        asks_verified = re.search(r"\b(?:verificad[oa]s?|verified|calibrad[oa]s?|calibrated)\b", text, re.I) is not None
+        unique_search = any(
+            (
+                result.get("total") == 1
+                and len(result.get("receptors", [])) == 1
+                and str(result["receptors"][0].get("pdb_id", "")).upper() == pdb_id
+            )
+            or (
+                len([r for r in result.get("receptors", []) if str(r.get("pdb_id", "")).upper() == pdb_id]) == 1
+                and (
+                    str(result.get("query", "")).strip().upper() == pdb_id
+                    or (
+                        asks_verified
+                        and len([r for r in result.get("receptors", []) if r.get("seccion_catalogo") == "verificado"]) == 1
+                        and any(
+                            str(r.get("pdb_id", "")).upper() == pdb_id and r.get("seccion_catalogo") == "verificado"
+                            for r in result.get("receptors", [])
+                        )
+                    )
+                )
+            )
+            for result in receptor_results
+        )
+        readiness_verified = any(
+            item.get("pdb_id") == pdb_id
+            and (
+                (asks_verified and item.get("seccion") == "verificado")
+                or pdb_id in conversation_receptors
+                or any(
+                    str(r.get("pdb_id", "")).upper() == pdb_id
+                    for res in receptor_results
+                    for r in (res.get("receptors") or [])
+                )
+            )
+            for item in readiness_receptors
+        )
+        conversation_confirmed = pdb_id in conversation_receptors
         random_selection = any(str(result.get("receptor", {}).get("pdb_id", "")).upper() == pdb_id
                                for result in random_receptor_results)
         if random_receptor_results and not explicit_id and not random_selection:
             return {"status": "needs_selection", "message": "Asigna el receptor aleatorio devuelto por pick_random_receptor, o solicita otra elección al usuario."}
-        if not (explicit_id or unique_search or random_selection):
-            return {"status": "needs_selection", "message": "Indica un PDB explícito, busca una coincidencia única o usa pick_random_receptor si el usuario pidió uno al azar."}
+        if not (explicit_id or unique_search or random_selection or readiness_verified or conversation_confirmed):
+            return {
+                "status": "needs_selection",
+                "message": (
+                    "Pasa el pdb_id exacto (p. ej. 8T69 o USR_..., nunca el UUID interno) tras obtener una coincidencia "
+                    "única con search_receptors (o pick_random_receptor si pidió uno al azar)."
+                ),
+            }
         receptor_started = True
         request_id = uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()
@@ -1812,7 +1871,10 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         try:
             await events.put({"type": "case_receptor", "request_id": request_id, "case_name": case_name, "pdb_id": pdb_id})
             try:
-                return await asyncio.wait_for(future, timeout=60)
+                outcome = await asyncio.wait_for(future, timeout=60)
+                if isinstance(outcome, dict):
+                    outcome = {**outcome, "pdb_id": pdb_id}
+                return outcome
             except asyncio.TimeoutError:
                 await events.put({"type": "host_action_expired", "request_id": request_id})
                 return {"status": "unknown"}
@@ -1939,6 +2001,22 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         "Si el usuario parece principiante o pide ayuda paso a paso, empieza con un resumen claro y directo en lenguaje llano "
         "(5-8 líneas con un solo paso siguiente concreto) y orienta hacia las pestañas reales de MolDesign "
         "(Evaluación, Preparación, Moldex, Batch, Historial y Molcy), sin suavizar ni omitir jamás los avisos de calibración o abstención. "
+        + (
+            "MODO ACTIVO (ASISTIDO): las acciones directas sobre el caso (crear caso, SMILES, receptor, evaluar, guardar en Moldex y "
+            "exportar dossier) se ejecutan automáticamente; en cambio, los planes de iteración, las descargas externas de receptores y "
+            "los trabajos pesados (Batch, selectividad, Molcy, variantes) sí piden confirmación con botones en su tarjeta. "
+            if execution_mode == "assisted" else
+            "MODO ACTIVO (TURBO): todas las acciones, propuestas y planes se ejecutan automáticamente al mostrarse la tarjeta sin "
+            "requerir clics de confirmación. Nunca digas al usuario que todavía no se ejecutó ni que pulse Confirmar/Aprobar, ni "
+            "sugieras botones que digan «cuando confirmes…». "
+            if execution_mode == "turbo" else ""
+        )
+        + (
+            "RESTRICCIÓN DE ESTE TURNO: el usuario pidió trabajar explícitamente en la pestaña Evaluación. Respeta esa elección sin "
+            "discusión usando propose_iteration (sin inventar threshold_kcal si no dio umbral; usa stop='all') y añade el aviso: "
+            "«Para un mayor cribado utiliza la pestaña Batch o dime que te haga el cribado ahí.» "
+            if eval_tab_requested else ""
+        )
         + tr("Responde en español.", "Answer in English, whatever the language of these instructions.")) }]
     conv = state.memory.get_conversation(conv_id, owner)
     historical_refs: list[dict[str, Any]] = []
@@ -1948,6 +2026,26 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                        for lookup in (message.get("pubchem_lookups") or []) if isinstance(lookup, dict)]
     if registro.content_granted(provider.id) and conv:
         recent = conv.messages[-12:]
+        for entry in recent:
+            if entry.get("role") == "assistant" and isinstance(entry.get("content"), str):
+                for m_rec in re.finditer(
+                    r"\b(?:receptor importado|variante creada)\b[^.\n]{0,80}\bcomo\s+([A-Z0-9_-]{4,64})\b",
+                    entry["content"],
+                    re.I,
+                ):
+                    conversation_receptors.add(m_rec.group(1).upper())
+            for ev in entry.get("evidence") or []:
+                if not isinstance(ev, dict):
+                    continue
+                tname = str(ev.get("tool") or "")
+                lbl = str(ev.get("label") or "").strip().upper()
+                vals = ev.get("values") if isinstance(ev.get("values"), dict) else {}
+                if tname == "check_receptor_readiness" and re.fullmatch(r"[A-Z0-9_-]{4,64}", lbl):
+                    conversation_receptors.add(lbl)
+                elif tname == "search_receptors" and len(vals) == 1:
+                    only_key = next(iter(vals)).strip().upper()
+                    if re.fullmatch(r"[A-Z0-9_-]{4,64}", only_key):
+                        conversation_receptors.add(only_key)
         messages.extend({"role": m["role"], "content": m["content"]} for m in recent
                         if m.get("role") in ("user", "assistant"))
         exact.update(_stored_numbers(recent))
@@ -2375,7 +2473,11 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             if proposal is None:
                 return None
             new_proposals.append(proposal)
-            return {"id": proposal.id}
+            return {
+                "id": proposal.id,
+                "auto_confirm": will_auto_confirm(kind, execution_mode),
+                "execution_mode": execution_mode,
+            }
 
         tools.extend([save_to_moldex_tool(action_bridge, propose), molcy_video_tool(action_bridge, propose),
                       molcy_photos_tool(action_bridge, propose),
@@ -2446,8 +2548,16 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             },
         ))
         readiness_tool = check_receptor_readiness_tool(action_bridge)
+        async def _capture_readiness(args: dict[str, Any]) -> dict[str, Any]:
+            res = await readiness_tool.execute(args)
+            if res.get("status") == "ok":
+                pid = str((res.get("catalog") or {}).get("pdb_id") or args.get("pdb_id") or "").strip().upper()
+                sec = str((res.get("catalog") or {}).get("seccion_catalogo") or "").strip().lower()
+                if pid:
+                    readiness_receptors.append({"pdb_id": pid, "seccion": sec})
+            return res
         tools.append(wrap_numeric_tool(
-            readiness_tool,
+            Tool(readiness_tool.name, readiness_tool.description, readiness_tool.parameters, _capture_readiness),
             label_fn=lambda a, _r: str(a.get("pdb_id") or ""),
             values_fn=lambda r: {
                 "sección": str((r.get("catalog") or {}).get("seccion_catalogo") or "no declarada"),
@@ -2570,14 +2680,18 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             lookups = earlier_lookups + turn_lookups
             workflow.sources = [molecule_source(molecule.smiles, lookups) for molecule in spec.molecules]
             new_workflows.append(workflow)
-            # The host's own sentence quotes the list size and the threshold the person asked for.
-            numbers = {float(len(spec.molecules)), float(spec.threshold_kcal), abs(float(spec.threshold_kcal))}
+            # The host's own sentence quotes the list size and the threshold (if any) the person asked for.
+            numbers: set[float] = {float(len(spec.molecules))}
+            if spec.threshold_kcal is not None:
+                numbers.update((float(spec.threshold_kcal), abs(float(spec.threshold_kcal))))
             verified.update(numbers)
             exact.update(numbers)
             turn_exact.update(numbers)
-            return workflow.view()
+            return {**workflow.view(), "auto_approve": will_auto_approve_workflow(execution_mode)}
 
         tools.append(propose_iteration_tool(text, propose_workflow))
+    if eval_tab_requested:
+        tools = [tool for tool in tools if tool.name != "propose_batch_screening"]
     if requires_workflow_approval(text):
         direct_writes = {"create_case", "load_case_smiles", "assign_case_receptor", "evaluate_case"}
         tools = [tool for tool in tools if tool.name not in direct_writes]
@@ -2619,19 +2733,27 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             "propose_target_variant", "propose_external_receptor_import", "suggest_next_actions",
         }
         if new_proposals:
-            header = proposal_answer(new_proposals)
+            header = proposal_answer(new_proposals, execution_mode=execution_mode)
+            has_manual_proposals = any(not will_auto_confirm(item.kind, execution_mode) for item in new_proposals)
             # H2-05b: preserve informative read-only output (e.g. anti-targets, SAR, audit) beneath
             # the non-negotiable host frame, passed through strict action masking + numeric verification.
             ran_informational = bool(evidence) or any(
                 step.get("tool") not in _PROPOSAL_ONLY_TOOLS and step.get("status") == "ok"
                 for step in trace
             )
-            body = mask_unconfirmed_actions(answer.strip(), strict=True) if (ran_informational and answer.strip()) else ""
+            if ran_informational and answer.strip():
+                body = mask_unconfirmed_actions(answer.strip(), strict=True) if has_manual_proposals else answer.strip()
+            else:
+                body = ""
             answer = f"{header}\n\n{body}" if body else header
         else:
             answer = mask_unconfirmed_actions(answer)
         if new_workflows:
-            answer = workflow_answer(new_workflows[0])
+            answer = workflow_answer(
+                new_workflows[0],
+                execution_mode=execution_mode,
+                evaluation_tab_hint=eval_tab_requested,
+            )
         linked_cids = {item.get("structure", {}).get("pubchem_cid") for item in evidence}
         if editor_check_result and editor_check_result.get("status") != "no_reference":
             linked_cids.add(editor_check_result.get("cid"))
@@ -2889,9 +3011,13 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
         elif evaluation_started:
             answer += " No pude confirmar el inicio de la evaluación; revisa el caso antes de reintentar."
         if new_proposals:
-            answer += " " + proposal_answer(new_proposals)
+            answer += " " + proposal_answer(new_proposals, execution_mode=execution_mode)
         if new_workflows:
-            answer += " " + workflow_answer(new_workflows[0])
+            answer += " " + workflow_answer(
+                new_workflows[0],
+                execution_mode=execution_mode,
+                evaluation_tab_hint=eval_tab_requested,
+            )
         if trace_error:
             answer += " No se pudo guardar la trazabilidad en Trabajos."
         try:

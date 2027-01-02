@@ -295,16 +295,53 @@ def new_workflow(workflows: dict[str, WorkflowProposal], owner: str, conv_id: st
     return proposal
 
 
-def workflow_answer(proposal: WorkflowProposal) -> str:
-    """What the turn says once it left a plan: written by the host, so it cannot claim a done deed."""
+def workflow_answer(
+    proposal: WorkflowProposal,
+    *,
+    execution_mode: str = "review",
+    evaluation_tab_hint: bool = False,
+) -> str:
+    """What the turn says once it left a plan: honest about active execution mode and Evaluation vs Batch."""
     spec = proposal.spec
     count = len(spec.molecules)
-    return tr(f"Dejé preparada una iteración de {count} molécula{'' if count == 1 else 's'} con el umbral de "
-              f"{spec.threshold_kcal:g} kcal/mol; el receptor y las reglas están en la tarjeta. Todavía no se evaluó nada: "
-              "revísala y apruébala para iniciarla; MolDesign pedirá confirmación para cada cambio de caso o docking. Si no la apruebas, caduca.",
-              f"I prepared an iteration over {count} molecule{'' if count == 1 else 's'} with a threshold of "
-              f"{spec.threshold_kcal:g} kcal/mol; the receptor and the rules are on the card. Nothing has been docked yet: "
-              "review and approve it to start; MolDesign will ask confirmation for each case or docking action. If you don't approve it, it expires.")
+    plural = "" if count == 1 else "s"
+    if spec.threshold_kcal is not None:
+        rule_es = f"con el umbral de {spec.threshold_kcal:g} kcal/mol"
+        rule_en = f"with a threshold of {spec.threshold_kcal:g} kcal/mol"
+    else:
+        rule_es = "en la pestaña Evaluación (sin umbral de corte; se evalúan todas)"
+        rule_en = "in the Evaluation tab (no cutoff threshold; all molecules evaluated)"
+
+    if execution_mode == "turbo":
+        body = tr(
+            f"En modo Turbo, la iteración de {count} molécula{plural} {rule_es} se inicia automáticamente en la tarjeta de abajo.",
+            f"In Turbo mode, the iteration over {count} molecule{plural} {rule_en} starts automatically on the card below.",
+        )
+    elif execution_mode == "assisted":
+        body = tr(
+            f"Dejé preparada una iteración de {count} molécula{plural} {rule_es}; el receptor y las reglas están en la tarjeta. "
+            "Todavía no se evaluó nada: revísala y apruébala para iniciarla (al aprobarla, las acciones del caso se ejecutarán "
+            "automáticamente). Si no la apruebas, caduca.",
+            f"I prepared an iteration over {count} molecule{plural} {rule_en}; the receptor and the rules are on the card. "
+            "Nothing has been docked yet: review and approve it to start (once approved, case actions run automatically). "
+            "If you don't approve it, it expires.",
+        )
+    else:
+        body = tr(
+            f"Dejé preparada una iteración de {count} molécula{plural} {rule_es}; el receptor y las reglas están en la tarjeta. "
+            "Todavía no se evaluó nada: revísala y apruébala para iniciarla; MolDesign pedirá confirmación para cada cambio de "
+            "caso o docking. Si no la apruebas, caduca.",
+            f"I prepared an iteration over {count} molecule{plural} {rule_en}; the receptor and the rules are on the card. "
+            "Nothing has been docked yet: review and approve it to start; MolDesign will ask confirmation for each case or "
+            "docking action. If you don't approve it, it expires.",
+        )
+
+    if evaluation_tab_hint or spec.threshold_kcal is None:
+        body += tr(
+            " Para un mayor cribado utiliza la pestaña Batch o dime que te haga el cribado ahí.",
+            " For larger screenings, use the Batch tab or ask me to run the screening there.",
+        )
+    return body
 
 
 def workflow_outcome_text(proposal: WorkflowProposal) -> str:

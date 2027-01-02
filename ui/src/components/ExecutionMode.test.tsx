@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 describe("DEC-03: selector de permisos de ejecución en Chat y Ajustes", () => {
-  it("muestra el popover estilo Antigravity en el compositor del chat y solicita cambio de modo", () => {
+  it("muestra el popover con 3 niveles (Pedir revisión, Asistido y Turbo) y solicita cambio de modo", () => {
     const onRequest = vi.fn();
     render(
       <Chat
@@ -43,27 +43,35 @@ describe("DEC-03: selector de permisos de ejecución en Chat y Ajustes", () => {
     expect(trigger.textContent).toContain("Pedir revisión");
     fireEvent.click(trigger);
     const popover = screen.getByTestId("molchat-mode-popover");
-    expect(popover.textContent).toContain("Cada acción requiere aprobación.");
+    expect(popover.textContent).toContain("Cada acción, propuesta y plan requiere aprobación manual.");
+    expect(popover.textContent).toContain("Asistido");
+    expect(popover.textContent).toContain("pide permiso en planes, descargas externas y trabajos masivos");
     expect(popover.textContent).toContain("Nunca omite permisos de red externa");
 
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Asistido/i }));
+    expect(onRequest).toHaveBeenCalledWith("assisted");
+
+    fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Turbo/i }));
     expect(onRequest).toHaveBeenCalledWith("turbo");
   });
 
-  it("refleja el modo de ejecución en Ajustes y permite cambiar entre Pedir revisión y Turbo", () => {
+  it("refleja el modo de ejecución en Ajustes y permite cambiar entre Pedir revisión, Asistido y Turbo", () => {
     const onRequest = vi.fn();
     render(
       <Settings
         token="test-tok"
         t={t}
         stt="none"
-        executionMode="turbo"
+        executionMode="assisted"
         onRequestExecutionMode={onRequest}
         onRevoke={() => {}}
       />,
     );
     const select = screen.getByTestId("settings-execution-mode-select") as HTMLSelectElement;
-    expect(select.value).toBe("turbo");
+    expect(select.value).toBe("assisted");
+    fireEvent.change(select, { target: { value: "turbo" } });
+    expect(onRequest).toHaveBeenCalledWith("turbo");
     fireEvent.change(select, { target: { value: "review" } });
     expect(onRequest).toHaveBeenCalledWith("review");
   });

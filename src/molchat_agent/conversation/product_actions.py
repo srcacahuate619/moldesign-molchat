@@ -31,8 +31,35 @@ from .tool_loop import Tool
 SAVE, VIDEO, PHOTOS = "save_moldex", "molcy_video", "molcy_photos"
 SELECTIVITY, BATCH, DOSSIER = "selectivity_panel", "batch_screening", "export_dossier"
 TARGET_VARIANT, IMPORT_EXTERNAL = "target_variant", "import_external_receptor"
+EXECUTION_MODES = ("review", "assisted", "turbo")
+ASSISTED_AUTO_KINDS = frozenset({SAVE, DOSSIER})
+TURBO_AUTO_KINDS = frozenset({SAVE, VIDEO, PHOTOS, SELECTIVITY, BATCH, DOSSIER, TARGET_VARIANT, IMPORT_EXTERNAL})
 PROPOSAL_TTL_S = 900
 MAX_PENDING = 20
+
+
+def valid_execution_mode(raw: Any) -> str:
+    """Normalize the host execution mode; defaults to ``review`` when omitted or invalid."""
+    if isinstance(raw, str):
+        cleaned = raw.strip().lower()
+        if cleaned in EXECUTION_MODES:
+            return cleaned
+    return "review"
+
+
+def will_auto_confirm(kind: str, execution_mode: str) -> bool:
+    """Whether the MolChat UI will auto-confirm a proposal of ``kind`` under ``execution_mode``."""
+    mode = valid_execution_mode(execution_mode)
+    if mode == "turbo":
+        return kind in TURBO_AUTO_KINDS
+    if mode == "assisted":
+        return kind in ASSISTED_AUTO_KINDS
+    return False
+
+
+def will_auto_approve_workflow(execution_mode: str) -> bool:
+    """Whether the MolChat UI will auto-approve an iteration plan under ``execution_mode``."""
+    return valid_execution_mode(execution_mode) == "turbo"
 
 SCENES = ("resultado", "receptor", "busqueda", "ensamble")
 FORMATS = ("horizontal", "vertical", "previsualizacion")
@@ -52,9 +79,13 @@ ACTIONS_GUIDANCE = (
     "Guardar una corrida en Moldex, generar un vídeo o una sesión de fotos con Molcy, lanzar un panel de selectividad contra anti-dianas, "
     "lanzar un cribado por lotes (batch), exportar el dossier PDF/ZIP, crear una variante privada de un receptor o importar un receptor externo "
     "desde RCSB PDB / AlphaFold DB tienen efecto: usa la herramienta de propuesta correspondiente solo si el usuario lo pidió. "
+    "Si el usuario pidió explícitamente trabajar en la pestaña Evaluación (aunque diga «cribado virtual»), NO uses propose_batch_screening: "
+    "usa propose_iteration en Evaluación. "
     "Molcy tiene DOS modos reales: Vídeo (requiere GPU compatible) y Estudio de fotos (funciona en CPU o GPU; nunca digas que Molcy no hace fotos). "
-    "Esas herramientas no ejecutan nada por sí solas: dejan una tarjeta de propuesta (confirmada por la persona o ejecutada según el modo de permisos del anfitrión). "
-    "Nunca digas que se guardó, empezó, exportó, importó o ejecutó antes de confirmarse; di qué quedó preparado. "
+    "Respeta el estado devuelto por cada herramienta de propuesta: si devuelve awaiting_confirmation, deja una tarjeta pendiente; "
+    "Nunca digas que se guardó, empezó, exportó, importó o ejecutó antes de confirmarse (indica qué quedó preparado). "
+    "Si devuelve auto_confirming, el modo activo la confirmará y ejecutará automáticamente al mostrarse la tarjeta "
+    "(NO digas al usuario que debe pulsar Confirmar ni que todavía no se ejecutará, ni sugieras botones con «cuando confirmes…»). "
     "REGLAS ESTRICTAS DE RECEPTORES EXTERNOS Y VARIANTES: jamás inventes coordenadas de caja (x, y, z) para estructuras apo o de AlphaFold DB "
     "(si faltan coordenadas humanas explícitas, abstente e indica que puede usar «Subir receptor»); jamás propongas listas de cofactores ni declares "
     "procedencia por tu cuenta; declara siempre que un receptor importado o variante pasa a «Tus receptores» (privado, NO calibrado ni verificado). "
@@ -819,11 +850,31 @@ def outcome_text(proposal: Proposal, outcome: dict[str, Any]) -> str:
     return f"{what}: {lead}. {outcome.get('message') or 'MolDesign no confirmó el resultado.'}"
 
 
-def proposal_answer(proposals: list[Proposal]) -> str:
-    """What the turn says when it left proposals: written by the host, so it cannot claim a done deed."""
-    names = " y ".join(f"«{item.summary.get('title', 'acción')}»" for item in proposals)
-    return (f"Dejé preparado {names}. Todavía no se hizo nada: confirma o cancela con los botones de la tarjeta. "
-            "Si no la confirmas, caduca.")
+def proposal_answer(proposals: list[Proposal], *, execution_mode: str = "review") -> str:
+    """What the turn says when it left proposals: honest about manual confirmation vs active auto-mode."""
+    mode = valid_execution_mode(execution_mode)
+    auto_items = [item for item in proposals if will_auto_confirm(item.kind, mode)]
+    manual_items = [item for item in proposals if not will_auto_confirm(item.kind, mode)]
+    mode_label_es = "Turbo" if mode == "turbo" else "Asistido"
+    mode_label_en = "Turbo" if mode == "turbo" else "Assisted"
+    parts: list[str] = []
+    if auto_items:
+        auto_names = " y ".join(f"«{item.summary.get('title', 'acción')}»" for item in auto_items)
+        auto_names_en = " and ".join(f"“{item.summary.get('title', 'action')}”" for item in auto_items)
+        parts.append(tr(
+            f"En modo {mode_label_es}, {auto_names} se inicia automáticamente al mostrarse la tarjeta (revisa el estado abajo).",
+            f"In {mode_label_en} mode, {auto_names_en} starts automatically as the card appears (check its status below).",
+        ))
+    if manual_items:
+        manual_names = " y ".join(f"«{item.summary.get('title', 'acción')}»" for item in manual_items)
+        manual_names_en = " and ".join(f"“{item.summary.get('title', 'action')}”" for item in manual_items)
+        parts.append(tr(
+            f"Dejé preparado {manual_names}. Todavía no se hizo nada: confirma o cancela con los botones de la tarjeta. "
+            "Si no la confirmas, caduca.",
+            f"I prepared {manual_names_en}. Nothing has run yet: confirm or cancel with the card buttons. "
+            "If you do not confirm it, it expires.",
+        ))
+    return " ".join(parts)
 
 
 _SAVE_CLAIM = re.compile(r"(?<!no )(?<!sin )\b(?:se\s+(?:ha\s+)?guard[oó]|se\s+ha\s+guardado|he\s+guardado|guardé|"
@@ -862,6 +913,18 @@ Propose = Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any] | None]
 
 
 def _awaiting(proposal: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+    if proposal.get("auto_confirm"):
+        mode = valid_execution_mode(proposal.get("execution_mode"))
+        mode_label = "Turbo" if mode == "turbo" else "Asistido"
+        return {
+            "status": "auto_confirming",
+            "action_id": proposal["id"],
+            "summary": summary,
+            "message": (
+                f"En modo {mode_label}, esta acción se confirmará y ejecutará automáticamente al mostrarse la tarjeta. "
+                "NO digas al usuario que debe pulsar Confirmar ni que todavía no se ejecutará, ni sugieras botones que digan «cuando confirmes»."
+            ),
+        }
     return {"status": "awaiting_confirmation", "action_id": proposal["id"], "summary": summary,
             "message": "Quedó una propuesta. NO está hecho: la persona debe confirmarla con el botón de la tarjeta."}
 

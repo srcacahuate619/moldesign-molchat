@@ -214,11 +214,19 @@ def assign_case_receptor_tool(request_assign: Callable[[str, str], Awaitable[dic
         if isinstance(result, dict) and result.get("reason") == "rejected_by_user":
             return {"status": "cancelled", "reason": "rejected_by_user", "case_name": case_name, "pdb_id": pdb_id,
                     "message": "Acción cancelada por el usuario en MolDesign; no se asignó el receptor."}
-        return {"status": status, "case_name": case_name, "pdb_id": pdb_id}
+        resolved_pdb = (
+            str(result.get("pdb_id")).strip().upper()
+            if isinstance(result, dict) and isinstance(result.get("pdb_id"), str) and result.get("pdb_id").strip()
+            else pdb_id
+        )
+        out: dict[str, Any] = {"status": status, "case_name": case_name, "pdb_id": resolved_pdb}
+        if isinstance(result, dict) and isinstance(result.get("message"), str) and result["message"].strip():
+            out["message"] = result["message"].strip()[:300]
+        return out
     schema = {"type": "object", "properties": {"case_name": {"type": "string", "maxLength": 100},
               "pdb_id": {"type": "string", "maxLength": 64}}, "required": ["case_name", "pdb_id"],
               "additionalProperties": False}
-    return Tool("assign_case_receptor", "Asigna al caso indicado un receptor del catálogo por su PDB ID exacto. "
+    return Tool("assign_case_receptor", "Asigna al caso indicado un receptor del catálogo por su pdb_id exacto (p. ej. 8T69 o USR_..., nunca el UUID interno id). "
                 "Úsala solo si el usuario pidió asignarlo y la identidad es inequívoca. Para 'único receptor verificado' "
                 "consulta primero search_receptors y comprueba total=1. No ejecuta docking. Solo confirma si el host responde applied o already_selected.", schema, assign)
 

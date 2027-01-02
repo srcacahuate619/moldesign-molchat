@@ -42,7 +42,7 @@ export default function App() {
   );
   const [tab, setTab] = useState<Tab>("chat");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
-  const [executionMode, setExecutionMode] = useState<ExecutionMode>("review");
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>("assisted");
 
   const handleRequestExecutionMode = useCallback((nextMode: ExecutionMode) => {
     if (isEmbeddedInHost()) {

@@ -51,7 +51,7 @@ export function isTrustedHostOrigin(origin: string): boolean {
   );
 }
 
-export type ExecutionMode = "review" | "turbo";
+export type ExecutionMode = "review" | "assisted" | "turbo";
 
 export function isSessionMessage(
   value: unknown,
@@ -75,7 +75,12 @@ export function isSessionMessage(
     return false;
   if ("locale" in record && record["locale"] !== "es" && record["locale"] !== "en") return false;
   if ("theme" in record && record["theme"] !== "dark" && record["theme"] !== "light") return false;
-  if ("execution_mode" in record && record["execution_mode"] !== "review" && record["execution_mode"] !== "turbo")
+  if (
+    "execution_mode" in record &&
+    record["execution_mode"] !== "review" &&
+    record["execution_mode"] !== "assisted" &&
+    record["execution_mode"] !== "turbo"
+  )
     return false;
   return true;
 }

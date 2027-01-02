@@ -696,6 +696,11 @@ input, textarea { max-width: 100%; }
   background: var(--hover);
   border-color: var(--line);
 }
+.mode-pill.is-assisted {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+}
 .mode-pill.is-turbo {
   color: var(--warn);
   background: color-mix(in srgb, var(--warn) 12%, transparent);

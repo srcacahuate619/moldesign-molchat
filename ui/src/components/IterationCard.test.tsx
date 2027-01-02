@@ -222,6 +222,20 @@ describe("IterationCard", () => {
     await waitFor(() => expect(screen.getByText("Cancelado; no se hizo nada.")).toBeInTheDocument());
     expect(m.run).not.toHaveBeenCalled();
   });
+
+  it("in Assisted mode, still waits for explicit approval and tells the user case actions will run automatically once approved", () => {
+    render(<IterationCard proposal={proposal} token="test-session" t={t} executionMode="assisted" onSessionInvalid={() => {}} />);
+    expect(screen.getByText(/las acciones del caso se ejecutarán automáticamente/)).toBeInTheDocument();
+    expect(screen.getByText("Aprobar y ejecutar")).toBeInTheDocument();
+    expect(m.run).not.toHaveBeenCalled();
+  });
+
+  it("in Turbo mode, auto-approves the iteration plan once on mount without asking for a click", async () => {
+    render(<IterationCard proposal={proposal} token="test-session" t={t} executionMode="turbo" onSessionInvalid={() => {}} />);
+    await waitFor(() => expect(m.run).toHaveBeenCalledExactlyOnceWith(
+      "test-session", proposal.id, proposal.digest, expect.any(Function), expect.any(Function),
+    ));
+  });
 });
 
 describe("validWorkflows", () => {
