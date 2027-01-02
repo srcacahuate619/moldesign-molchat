@@ -51,6 +51,9 @@ ITERATION_GUIDANCE = (
     "Evaluación —con o sin umbral de energía de Vina— y, opcionalmente, encadenar pasos (guardar en Moldex, vídeo de Molcy, "
     "auditar en Preparación, juntarlo todo en un único archivo), usa propose_iteration una sola vez: no encadenes tú las "
     "herramientas sueltas. "
+    "NO llames antes a create_case ni a assign_case_receptor si vas a llamar a propose_iteration en este turno: la propia "
+    "iteración crea el caso (si es nuevo) y asigna el receptor como pasos 1 y 2 visibles del plan; pre-crearlos duplica "
+    "trabajo y crea casos vacíos antes de aprobar el plan. "
     "REGLA ESTRICTA DE PESTAÑA (EVALUACIÓN vs. BATCH): distingue «cribado virtual» a secas de «en la pestaña Evaluación». "
     "Si el usuario pide un cribado virtual a secas sin especificar la pestaña Evaluación, usa propose_batch_screening (módulo Batch). "
     "Si el usuario especifica que lo quiere EN LA PESTAÑA EVALUACIÓN (aunque lo llame «pequeño cribado virtual»), NO hay discusión: "
@@ -126,7 +129,8 @@ def propose_iteration_tool(user_text: str, propose: Callable[[IterationSpec], di
         "budget_s": {"type": "integer", "minimum": 60, "maximum": 7200}},
         "required": ["case_name", "pdb_id", "molecules"], "additionalProperties": False}
     return Tool("propose_iteration",
-                "Prepara una iteración automática en la pestaña Evaluación: evalúa una lista de hasta 12 moléculas una por una en un caso, "
-                "opcionalmente con umbral de energía de Vina (threshold_kcal, negativo) o sin umbral (stop='all' para evaluarlas todas), y "
-                "puede guardar en Moldex, pedir un vídeo a Molcy, auditar en Preparación y juntar todo en un ZIP. Úsala cuando el usuario "
-                "pida evaluar una lista en la pestaña Evaluación o encadene varios pasos sobre una lista de moléculas.", schema, run)
+                "Prepara una iteración automática en la pestaña Evaluación: crea el caso (si no existe), asigna el receptor y evalúa "
+                "una lista de hasta 12 moléculas una por una, opcionalmente con umbral de energía de Vina (threshold_kcal, negativo) "
+                "o sin umbral (stop='all' para evaluarlas todas), y puede guardar en Moldex, pedir un vídeo a Molcy, auditar en "
+                "Preparación y juntar todo en un ZIP. Úsala directamente (sin llamar antes a create_case ni assign_case_receptor) "
+                "cuando el usuario pida crear un caso nuevo y evaluar una lista de moléculas en Evaluación.", schema, run)

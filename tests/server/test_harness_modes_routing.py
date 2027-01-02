@@ -502,3 +502,77 @@ async def test_batch_host_prepare_complete_roundtrip_and_unsupported_rollback(tm
     assert status["cohort_id"] == "coh-99"
     assert status["batch_status"] == "running"
 
+
+@pytest.mark.asyncio
+async def test_search_receptors_section_propio_orders_newest_first():
+    from molchat_agent.conversation.harness_tools import receptor_catalog_tool
+
+    def host(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/targets/":
+            return httpx.Response(200, json=[
+                {"id": "1", "pdb_id": "8T69", "name": "VMAT2", "is_private": False, "seccion_catalogo": "verificado", "disponible": True, "created_at": "2026-10-01T00:00:00"},
+                {"id": "2", "pdb_id": "USR_OLD001", "name": "Antiguo", "is_private": True, "seccion_catalogo": None, "disponible": True, "created_at": "2026-12-01T10:00:00"},
+                {"id": "3", "pdb_id": "USR_NEW999", "name": "Reciente 3CCZ", "is_private": True, "seccion_catalogo": None, "disponible": True, "created_at": "2027-01-02T03:45:26"},
+            ])
+        return httpx.Response(404)
+
+    bridge = MolDesignBridge(
+        "http://127.0.0.1:8000",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(host), base_url="http://127.0.0.1:8000"),
+    ).with_token("tok")
+    tool = receptor_catalog_tool(bridge)
+
+    res = await tool.execute({"query": "*", "section": "propio"})
+    assert res["status"] == "ok"
+    assert res["section"] == "propio"
+    assert res["total"] == 2
+    assert [r["pdb_id"] for r in res["receptors"]] == ["USR_NEW999", "USR_OLD001"]
+    assert res["receptors"][0]["created_at"] == "2027-01-02T03:45:26"
+
+    # Alias "privado" normalizes to "propio".
+    res_alias = await tool.execute({"query": "*", "section": "privado"})
+    assert res_alias["status"] == "ok"
+    assert res_alias["section"] == "propio"
+    assert [r["pdb_id"] for r in res_alias["receptors"]] == ["USR_NEW999", "USR_OLD001"]
+
+
+def test_iteration_summary_surfaces_critical_stereochemistry_warnings():
+    from molchat_agent.workflows.iteration import IterationOutcome, MoleculeRecord
+    from molchat_agent.workflows.service import summarize, workflow_outcome_text
+
+    spec = IterationSpec.from_dict({
+        "case_name": "Fármacos",
+        "pdb_id": "USR_FBC2B4",
+        "molecules": [
+            {"name": "Alprazolam", "smiles": "Cc1nnc2n1-c1ccc(Cl)cc1C(c1ccccc1)=NC2"},
+            {"name": "Metilfenidato", "smiles": "COC(=O)C(c1ccccc1)C1CCCCN1"},
+            {"name": "Ketamina", "smiles": "CNC1(c2ccccc2Cl)CCCCC1=O"},
+        ],
+    })
+    wf = WorkflowProposal("d" * 32, "user-1", None, spec, 9999)
+    outcome = IterationOutcome(
+        state="completed",
+        digest=spec.digest,
+        spec=spec.as_dict(),
+        records=[
+            MoleculeRecord(index=1, name="Alprazolam", smiles="Cc1nnc2n1-c1ccc(Cl)cc1C(c1ccccc1)=NC2", status="evaluated", outcome="qualifies", affinity_kcal=-7.708, physical_status="passed", task_id="t-1", run={"stereo": {"unassigned_centers": 0, "unassigned_double_bonds": 0}, "warnings": []}),
+            MoleculeRecord(index=2, name="Metilfenidato", smiles="COC(=O)C(c1ccccc1)C1CCCCN1", status="evaluated", outcome="qualifies", affinity_kcal=-6.438, physical_status="passed", task_id="t-2", run={"stereo": {"unassigned_centers": 2, "unassigned_double_bonds": 0}, "warnings": [{"severity": "critica", "code": "ESTEREOQUIMICA_NO_DECLARADA", "message": "2 centros sin declarar"}]}),
+            MoleculeRecord(index=3, name="Ketamina", smiles="CNC1(c2ccccc2Cl)CCCCC1=O", status="evaluated", outcome="qualifies", affinity_kcal=-6.094, physical_status="passed", task_id="t-3", run={"stereo": {"unassigned_centers": 1, "unassigned_double_bonds": 0}, "warnings": [{"severity": "critica", "code": "ESTEREOQUIMICA_NO_DECLARADA", "message": "1 centro sin declarar"}]}),
+        ],
+        selected=1,
+    )
+    wf.outcome = outcome
+    wf.summary = summarize(outcome, wf)
+
+    assert len(wf.summary["critical_warnings"]) == 1
+    assert "Metilfenidato (2 centros quirales)" in wf.summary["critical_warnings"][0]
+    assert "Ketamina (1 centro quiral)" in wf.summary["critical_warnings"][0]
+    assert "Alprazolam" not in wf.summary["critical_warnings"][0]
+    assert wf.summary["critical_warnings"][0] in wf.summary["notes"]
+
+    msg = workflow_outcome_text(wf)
+    assert "Aviso crítico — estereoquímica sin declarar" in msg
+    assert "Metilfenidato (2 centros quirales)" in msg
+    assert "Ketamina (1 centro quiral)" in msg
+
+

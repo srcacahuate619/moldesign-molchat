@@ -382,6 +382,13 @@ def workflow_outcome_text(proposal: WorkflowProposal) -> str:
     if "entrega.zip" in (summary.get("files") or {}):
         where = (summary.get("paths") or {}).get("entrega.zip")
         parts.append(tr("Entrega lista", "Delivery ready") + (f": {where}" if where else "."))
+    critical = summary.get("critical_warnings")
+    if not isinstance(critical, list) and proposal.outcome is not None:
+        critical = _critical_warning_notes(proposal.outcome)
+    if isinstance(critical, list):
+        for line in critical:
+            if isinstance(line, str) and line.strip():
+                parts.append(line.strip())
     return " ".join(parts)
 
 
@@ -539,12 +546,77 @@ def _why_no_preparation(outcome: IterationOutcome) -> str:
                                          f"Preparation ended as “{prep.get('status')}”."))
 
 
+def _critical_warning_notes(outcome: IterationOutcome) -> list[str]:
+    """Extract factual, deterministic critical warnings (such as undeclared stereochemistry) across docked runs."""
+    stereo_items: list[str] = []
+    other_critical: list[str] = []
+    for record in outcome.records:
+        if record.status != "evaluated" or not isinstance(record.run, dict):
+            continue
+        run = record.run
+        stereo = run.get("stereo") if isinstance(run.get("stereo"), dict) else {}
+        centers = stereo.get("unassigned_centers")
+        doubles = stereo.get("unassigned_double_bonds")
+        has_stereo_count = (isinstance(centers, int) and centers > 0) or (isinstance(doubles, int) and doubles > 0)
+        warnings = run.get("warnings") if isinstance(run.get("warnings"), list) else []
+        has_stereo_warn = any(
+            isinstance(w, dict) and w.get("code") == "ESTEREOQUIMICA_NO_DECLARADA"
+            for w in warnings
+        )
+        if has_stereo_count or has_stereo_warn:
+            bits: list[str] = []
+            if isinstance(centers, int) and centers > 0:
+                bits.append(
+                    tr(
+                        f"{centers} centro quiral" if centers == 1 else f"{centers} centros quirales",
+                        f"{centers} chiral center" if centers == 1 else f"{centers} chiral centers",
+                    )
+                )
+            if isinstance(doubles, int) and doubles > 0:
+                bits.append(
+                    tr(
+                        f"{doubles} doble enlace E/Z" if doubles == 1 else f"{doubles} dobles enlaces E/Z",
+                        f"{doubles} E/Z double bond" if doubles == 1 else f"{doubles} E/Z double bonds",
+                    )
+                )
+            detail = f" ({', '.join(bits)})" if bits else ""
+            stereo_items.append(f"{record.name}{detail}")
+        for w in warnings:
+            if not isinstance(w, dict):
+                continue
+            if w.get("severity") != "critica" or w.get("code") == "ESTEREOQUIMICA_NO_DECLARADA":
+                continue
+            msg = str(w.get("message") or "").strip()
+            if msg:
+                other_critical.append(f"{record.name}: {msg[:200]}")
+
+    notes: list[str] = []
+    if stereo_items:
+        joined = ", ".join(stereo_items)
+        notes.append(
+            tr(
+                f"Aviso crítico — estereoquímica sin declarar en: {joined}. "
+                "Sólo se acopló un estereoisómero por compuesto; no se evaluaron los demás.",
+                f"Critical warning — undeclared stereochemistry in: {joined}. "
+                "Only a single stereoisomer per compound was docked; the others were not evaluated.",
+            )
+        )
+    for item in other_critical[:4]:
+        notes.append(tr(f"Aviso crítico — {item}", f"Critical warning — {item}"))
+    return notes
+
+
 def summarize(outcome: IterationOutcome, proposal: WorkflowProposal) -> dict[str, Any]:
     """What the interface shows at the end. Plain facts from the record; no model text."""
     selected = next((r for r in outcome.records if r.index == outcome.selected), None)
     counts: dict[str, int] = {}
     for record in outcome.records:
         counts[record.status] = counts.get(record.status, 0) + 1
+    critical_notes = _critical_warning_notes(outcome)
+    all_notes = list(outcome.notes)
+    for note in critical_notes:
+        if note not in all_notes:
+            all_notes.append(note)
     return {"state": outcome.state, "counts": counts,
             "selected": None if selected is None else {"name": selected.name, "task_id": selected.task_id,
                                                        "vina_kcal_mol": selected.affinity_kcal,
@@ -553,4 +625,4 @@ def summarize(outcome: IterationOutcome, proposal: WorkflowProposal) -> dict[str
             "preparation": readiness_label((outcome.preparation or {}).get("readiness")) or (outcome.preparation or {}).get("status"),
             "video_pending": video_pending(outcome), "video_progress": (outcome.video or {}).get("progress"),
             "files": {name: len(data) for name, data in proposal.files.items()}, "paths": dict(proposal.saved_paths),
-            "notes": list(outcome.notes)}
+            "notes": all_notes, "critical_warnings": critical_notes}

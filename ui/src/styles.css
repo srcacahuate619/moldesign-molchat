@@ -635,6 +635,12 @@ input, textarea { max-width: 100%; }
   background: color-mix(in srgb, var(--warn) 6%, transparent);
   border-left: 2px solid color-mix(in srgb, var(--warn) 55%, transparent);
 }
+.iteration-critical-note {
+  color: var(--warn);
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.4;
+}
 .iteration-summary { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .action-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .action-result:not(.error) { color: inherit; }

@@ -456,7 +456,18 @@ export default function IterationCard({
           ) : summary.state !== "interrupted" && summary.state !== "failed" ? (
             <p>{hasThreshold ? t("iteration.noneQualified") : t("iteration.nonePassedNoThreshold")}</p>
           ) : null}
-          {summary.notes.length > 0 && <ul>{summary.notes.map((note, index) => <li key={index} className="muted">{note}</li>)}</ul>}
+          {summary.notes.length > 0 && (
+            <ul>
+              {summary.notes.map((note, index) => (
+                <li
+                  key={index}
+                  className={/^(Aviso crítico|Critical warning)\b/.test(note) ? "iteration-critical-note" : "muted"}
+                >
+                  {note}
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="action-buttons">
             {files.includes("cuaderno.pdf") && (
               <button type="button" className="btn-primary btn-sm" onClick={() => void download("cuaderno.pdf")}>
