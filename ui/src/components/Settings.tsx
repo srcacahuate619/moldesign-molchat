@@ -343,7 +343,14 @@ export default function Settings({
           )}
           <div className="settings-row" style={{ marginTop: 8 }}>
             <div style={{ minWidth: 0 }}>
-              <strong style={{ fontSize: 12.5 }}>{t("settings.voiceDictation")}</strong>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <strong style={{ fontSize: 12.5 }}>{t("settings.voiceDictation")}</strong>
+                {voice && voice.reason === null && (
+                  <span className={`pill ${voice.enabled ? "pill-ok" : "pill-warn"}`}>
+                    {voice.enabled ? t("settings.voiceAllowedBadge") : t("settings.voiceBlockedBadge")}
+                  </span>
+                )}
+              </div>
               <p className="muted" style={{ margin: "2px 0 0", fontSize: 11.5 }}>
                 {voice?.enabled === false
                   ? t("settings.voiceOffNote")
@@ -364,7 +371,7 @@ export default function Settings({
                 aria-checked={voice.enabled}
                 aria-label={t("settings.voiceDictation")}
                 data-testid="settings-voice-switch"
-                disabled={voiceBusy}
+                disabled={voiceBusy || voice.reason !== null}
                 className={voice.enabled ? "btn-ghost" : "btn-primary"}
                 onClick={() => changeVoice(!voice.enabled)}
               >

@@ -41,6 +41,7 @@ def world(tmp_path, monkeypatch):
         memory=MemoryStore(tmp_path / "mem.db"),
         backend=QualityBackend(FIXTURES), provider_id="fake", stt=stt)
     app = create_app(state, allowed_hosts=("testserver",))
+    state.settings.set("voice_enabled", True)
     transport = httpx.ASGITransport(app=app)
     client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
     return client, stt, state
@@ -116,6 +117,7 @@ async def test_transcribe_unavailable_without_backend(tmp_path, monkeypatch):
         memory=MemoryStore(tmp_path / "mem.db"),
         backend=QualityBackend(FIXTURES), provider_id="fake", stt=None)
     app = create_app(state, allowed_hosts=("testserver",))
+    state.settings.set("voice_enabled", True)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport,
                                  base_url="http://testserver") as client:

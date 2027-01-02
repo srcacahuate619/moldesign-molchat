@@ -98,6 +98,7 @@ async def test_server_voice_normalize_and_transcribe_details_endpoints(tmp_path)
 
     state, spy = _state(tmp_path, _StubSTT())
     app = create_app(state, allowed_hosts=("testserver",))
+    state.settings.set("voice_enabled", True)
     token = mint(state.secret, "cuenta-1", {"transcribe"}, 3600)
     headers = {"Authorization": f"Bearer {token}"}
 

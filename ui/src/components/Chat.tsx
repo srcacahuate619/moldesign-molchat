@@ -109,6 +109,10 @@ export default function Chat({
   t,
   executionMode = "review",
   voiceAvailable = true,
+  voiceSupported,
+  voiceEnabled,
+  voiceStt = "local",
+  onRequestVoiceEnabled,
   onRequestExecutionMode,
   openConversation,
   queuedPrompt,
@@ -118,8 +122,16 @@ export default function Chat({
   lang: string;
   t: (key: StringKey) => string;
   executionMode?: ExecutionMode;
-  /** False hides the microphone: dictation is off in the settings, not granted, or without a motor. */
+  /** Backwards-compatible flag: true shows the microphone as ready when voiceSupported/voiceEnabled are omitted. */
   voiceAvailable?: boolean;
+  /** True when host granted `transcribe` and an STT engine exists (mic button can appear). */
+  voiceSupported?: boolean;
+  /** True when the user granted microphone permission (synced with Settings). */
+  voiceEnabled?: boolean;
+  /** Active STT engine kind (`local`, `platform`, `cloud`, `none`) for the permission explanation. */
+  voiceStt?: string;
+  /** Persists microphone permission on the server + desktop host and updates Settings. */
+  onRequestVoiceEnabled?: (enabled: boolean) => Promise<void>;
   onRequestExecutionMode?: (mode: ExecutionMode) => void;
   openConversation?: { id: string; seq: number } | null;
   queuedPrompt?: { text: string; seq: number } | null;
@@ -151,6 +163,44 @@ export default function Chat({
   const [dictating, setDictating] = useState(false);
   const voicePrefixRef = useRef<string | null>(null);
   const [voiceReset, setVoiceReset] = useState(0);
+  const [voiceStartSignal, setVoiceStartSignal] = useState(0);
+  const [voicePermOpen, setVoicePermOpen] = useState(false);
+  const [voicePermBusy, setVoicePermBusy] = useState(false);
+  const [voicePermError, setVoicePermError] = useState(false);
+
+  const showVoiceButton = voiceSupported ?? voiceAvailable;
+  const micPermissionGranted = voiceEnabled ?? voiceAvailable;
+
+  useEffect(() => {
+    if (micPermissionGranted) {
+      setVoicePermOpen(false);
+      setVoicePermError(false);
+    }
+  }, [micPermissionGranted]);
+
+  useEffect(() => {
+    if (!voicePermOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !voicePermBusy) setVoicePermOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [voicePermOpen, voicePermBusy]);
+
+  const grantMicrophoneAndRecord = async () => {
+    if (!onRequestVoiceEnabled || voicePermBusy) return;
+    setVoicePermBusy(true);
+    setVoicePermError(false);
+    try {
+      await onRequestVoiceEnabled(true);
+      setVoicePermOpen(false);
+      setVoiceStartSignal((n) => n + 1);
+    } catch {
+      setVoicePermError(true);
+    } finally {
+      setVoicePermBusy(false);
+    }
+  };
   const [status, setStatus] = useState<string | null>(null);
   const [activitySteps, setActivitySteps] = useState<ActivityStep[]>([]);
   const [activityStartedAt, setActivityStartedAt] = useState<number>(0);
@@ -871,6 +921,54 @@ export default function Chat({
             )}
           </p>
         )}
+        {voicePermOpen && !micPermissionGranted && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="molchat-voice-perm-title"
+            data-testid="voice-permission-dialog"
+            className="voice-permission-dialog"
+          >
+            <strong id="molchat-voice-perm-title" className="voice-permission-title">
+              {t("voice.permTitle")}
+            </strong>
+            <p className="muted voice-permission-lead">{t("voice.permLead")}</p>
+            <ul className="voice-permission-list">
+              <li>{t("voice.permWhen")}</li>
+              <li className={voiceStt === "cloud" ? "error" : undefined}>
+                {voiceStt === "cloud" ? t("voice.permPrivacyCloud") : t("voice.permPrivacyLocal")}
+              </li>
+              <li>{t("voice.permManualSend")}</li>
+              <li>{t("voice.permRevoke")}</li>
+            </ul>
+            {voicePermError && (
+              <p role="alert" className="error" style={{ margin: "0 0 8px", fontSize: 11.5 }}>
+                {t("voice.permError")}
+              </p>
+            )}
+            <div className="voice-permission-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={voicePermBusy || !onRequestVoiceEnabled}
+                onClick={() => void grantMicrophoneAndRecord()}
+              >
+                {t("voice.permAllow")}
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={voicePermBusy}
+                onClick={() => {
+                  setVoicePermError(false);
+                  setVoicePermOpen(false);
+                }}
+              >
+                {t("voice.permCancel")}
+              </button>
+            </div>
+          </div>
+        )}
         <form
           className={dictating ? "chat-input chat-input-column is-dictating" : "chat-input chat-input-column"}
           onSubmit={(event) => {
@@ -880,14 +978,20 @@ export default function Chat({
           }}
         >
           <div className="chat-input-row">
-            {voiceAvailable && (
+            {showVoiceButton && (
               <VoiceButton
                 token={token}
                 lang={lang}
                 conversationId={activeIdRef.current}
                 t={t}
                 disabled={streaming}
+                permissionGranted={micPermissionGranted}
+                onRequestPermission={() => {
+                  setVoicePermError(false);
+                  setVoicePermOpen(true);
+                }}
                 resetSignal={voiceReset}
+                startSignal={voiceStartSignal}
                 onRecordingStart={() => {
                   setError(null);
                   voicePrefixRef.current = input.trimEnd();

@@ -92,6 +92,66 @@ export function requestHostExecutionMode(
   return true;
 }
 
+function randomRequestId(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Synchronize the user's microphone permission choice with the desktop host
+ * (Windows WebView2 / Linux WebKitGTK) so the native WebView permission handler
+ * enforces the same allow/deny state as MolChat Settings and the server.
+ */
+export function syncHostVoicePermission(
+  enabled: boolean,
+  target: PostTarget | null = null,
+  scope: ListenScope | null = null,
+  timeoutMs = 800,
+): Promise<boolean> {
+  const parent = target ?? (typeof window !== "undefined" ? window.parent : null);
+  if (!parent || (typeof window !== "undefined" && parent === window)) {
+    return Promise.resolve(false);
+  }
+  const listenerScope = scope ?? (typeof window !== "undefined" ? window : null);
+  const requestId = randomRequestId();
+  const state = enabled ? "allowed" : "denied";
+  if (!listenerScope) {
+    parent.postMessage(
+      { type: "molchat-host-message", kind: "set_voice_permission", request_id: requestId, state },
+      "*",
+    );
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (acked: boolean) => {
+      if (done) return;
+      done = true;
+      globalThis.clearTimeout(timer);
+      listenerScope.removeEventListener("message", onMessage);
+      resolve(acked);
+    };
+    const onMessage = (event: { origin: string; data: unknown; source: unknown }) => {
+      if (event.source !== parent || !isTrustedHostOrigin(event.origin)) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (data && data.type === "molchat-voice-permission-result" && data.request_id === requestId) {
+        finish(true);
+      }
+    };
+    const timer = globalThis.setTimeout(() => finish(false), timeoutMs);
+    listenerScope.addEventListener("message", onMessage);
+    parent.postMessage(
+      { type: "molchat-host-message", kind: "set_voice_permission", request_id: requestId, state },
+      "*",
+    );
+  });
+}
+
 export function isEmbeddedInHost(): boolean {
   return typeof window !== "undefined" && window.parent !== null && window.parent !== window;
 }

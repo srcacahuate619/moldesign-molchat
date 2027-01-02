@@ -5,6 +5,7 @@ import {
   isTrustedHostOrigin,
   isSessionMessage,
   listenForSession,
+  syncHostVoicePermission,
 } from "./hostSession";
 
 describe("host session handshake", () => {
@@ -112,6 +113,41 @@ describe("host session handshake", () => {
       "*",
     );
     expect(announceReady(null)).toBe(false);
+  });
+
+  it("synchronizes microphone permission with the trusted desktop host and waits for ack", async () => {
+    const listeners: Array<(event: { origin: string; data: unknown; source: unknown }) => void> = [];
+    const scope = {
+      addEventListener: (_t: string, l: (event: { origin: string; data: unknown; source: unknown }) => void) => {
+        listeners.push(l);
+      },
+      removeEventListener: (_t: string, l: (event: { origin: string; data: unknown; source: unknown }) => void) => {
+        const idx = listeners.indexOf(l);
+        if (idx >= 0) listeners.splice(idx, 1);
+      },
+    };
+    const posted: unknown[] = [];
+    const parent = {
+      postMessage: (data: unknown) => {
+        posted.push(data);
+        const msg = data as { request_id: string };
+        listeners.forEach((l) =>
+          l({
+            origin: "http://tauri.localhost",
+            source: parent,
+            data: { type: "molchat-voice-permission-result", request_id: msg.request_id, enabled: true },
+          }),
+        );
+      },
+    };
+    const acked = await syncHostVoicePermission(true, parent, scope, 200);
+    expect(acked).toBe(true);
+    expect(posted[0]).toMatchObject({
+      type: "molchat-host-message",
+      kind: "set_voice_permission",
+      state: "allowed",
+    });
+    expect(listeners).toHaveLength(0);
   });
 
   it("connects on a valid host session, ignores the rest", () => {

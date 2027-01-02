@@ -201,6 +201,7 @@ async def test_hosted_transcribe_prefers_platform_then_local(tmp_path, frozen_ti
         memory=MemoryStore(tmp_path / "mem.db"), backend=QualityBackend(FIXTURES),
         provider_id="fake", stt=stt, hosted=True, bridge=bridge)
     app = create_app(state, allowed_hosts=("testserver",))
+    state.settings.set("voice_enabled", True)
     token = _auth({"transcribe"})
     headers = {"Authorization": token, "Content-Type": "audio/wav"}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),

@@ -35,18 +35,24 @@ export default function VoiceButton({
   conversationId,
   t,
   disabled,
+  permissionGranted = true,
+  onRequestPermission,
   onTranscript,
   onPartialTranscript,
   onRecordingStart,
   onRecordingCancel,
   onError,
   resetSignal,
+  startSignal,
 }: {
   token: string;
   lang: string;
   conversationId?: string | null;
   t: (key: StringKey) => string;
   disabled: boolean;
+  /** False means dictation is supported but microphone permission is off; clicking asks for consent. */
+  permissionGranted?: boolean;
+  onRequestPermission?: () => void;
   onTranscript: (text: string) => void;
   onPartialTranscript?: (text: string) => void;
   onRecordingStart?: () => void;
@@ -54,6 +60,8 @@ export default function VoiceButton({
   onError: (message: string) => void;
   /** Changing this value cancels any active dictation (e.g. after sending a message). */
   resetSignal?: number;
+  /** Incrementing this after the user accepts the permission prompt starts recording immediately. */
+  startSignal?: number;
 }) {
   const [recording, setRecording] = useState(false);
   const [working, setWorking] = useState(false);
@@ -106,6 +114,27 @@ export default function VoiceButton({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetSignal]);
 
+  // Revoking microphone permission in Settings stops any live capture immediately.
+  useEffect(() => {
+    if (!permissionGranted && active.current) {
+      cancelActive();
+      setWorking(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permissionGranted]);
+
+  const startRef = useRef<(() => Promise<void>) | null>(null);
+  const lastStartSignal = useRef(startSignal ?? 0);
+  useEffect(() => {
+    if (startSignal === undefined || startSignal === 0 || startSignal === lastStartSignal.current) {
+      return;
+    }
+    lastStartSignal.current = startSignal;
+    if (permissionGranted && !disabled && !recording && !working) {
+      void startRef.current?.();
+    }
+  }, [startSignal, permissionGranted, disabled, recording, working]);
+
   if (!isVoiceSupported()) return null;
 
   const drainStream = (sess: StreamSession, startedGen: number) => {
@@ -138,6 +167,10 @@ export default function VoiceButton({
   const toggle = async () => {
     if (working) return;
     if (!recording) {
+      if (!permissionGranted) {
+        onRequestPermission?.();
+        return;
+      }
       setWorking(true);
       const started = generation.current;
       try {
@@ -297,15 +330,32 @@ export default function VoiceButton({
     }
   };
 
+  startRef.current = toggle;
+
+  const label = working
+    ? t("voice.working")
+    : recording
+      ? t("voice.stop")
+      : !permissionGranted
+        ? t("voice.requestPermission")
+        : t("voice.record");
+
   return (
     <button
       type="button"
       onClick={() => void toggle()}
       disabled={disabled || working}
       aria-pressed={recording}
-      title={working ? t("voice.working") : recording ? t("voice.stop") : t("voice.record")}
-      aria-label={working ? t("voice.working") : recording ? t("voice.stop") : t("voice.record")}
-      className={recording ? "voice-button recording" : "voice-button"}
+      data-permission={permissionGranted ? "granted" : "prompt"}
+      title={label}
+      aria-label={label}
+      className={
+        recording
+          ? "voice-button recording"
+          : !permissionGranted
+            ? "voice-button needs-permission"
+            : "voice-button"
+      }
     >
       {recording ? <StopIcon /> : <MicIcon />}
     </button>

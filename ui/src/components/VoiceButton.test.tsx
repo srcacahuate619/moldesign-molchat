@@ -203,4 +203,39 @@ describe("VoiceButton", () => {
     await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "false");
   });
+
+  it("stops an active recording immediately when permissionGranted flips to false from Settings", async () => {
+    mockSupported.mockReturnValue(true);
+    mockStreamStart.mockRejectedValue(new Error("no stream"));
+    const stop = vi.fn().mockResolvedValue(new Blob(["raw"]));
+    mockStart.mockResolvedValue({ stop });
+    const view = render(
+      <VoiceButton
+        token="test-token"
+        lang="es"
+        t={(key) => strings("es")[key]}
+        disabled={false}
+        permissionGranted={true}
+        onTranscript={() => {}}
+        onError={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "true"));
+
+    view.rerender(
+      <VoiceButton
+        token="test-token"
+        lang="es"
+        t={(key) => strings("es")[key]}
+        disabled={false}
+        permissionGranted={false}
+        onTranscript={() => {}}
+        onError={() => {}}
+      />,
+    );
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button")).toHaveAttribute("data-permission", "prompt");
+  });
 });

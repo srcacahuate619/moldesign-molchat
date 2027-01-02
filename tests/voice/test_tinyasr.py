@@ -160,6 +160,7 @@ async def test_tinyasr_streaming_worker_and_http_endpoints(tmp_path):
         stt=ChainSTT([stt]),
     )
     app = create_app(state, allowed_hosts=("testserver",))
+    state.settings.set("voice_enabled", True)
     headers = {"Authorization": f"Bearer {token}"}
     final_raw = "abre molchat y evalua clorotano con dos carbonos"
     expected_final = normalize_voice_text(final_raw)

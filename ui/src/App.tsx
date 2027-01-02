@@ -8,6 +8,7 @@ import {
   notifyHostDisconnected,
   requestHostExecutionMode,
   requestHostReconnect,
+  syncHostVoicePermission,
   type ExecutionMode,
 } from "./lib/hostSession";
 import Chat from "./components/Chat";
@@ -55,7 +56,9 @@ export default function App() {
   const handleRequestVoiceEnabled = useCallback(
     async (enabled: boolean) => {
       if (!token) return;
-      setVoice(await api.setVoiceSettings(token, enabled));
+      const updated = await api.setVoiceSettings(token, enabled);
+      await syncHostVoicePermission(Boolean(updated.enabled && updated.available));
+      setVoice(updated);
     },
     [token],
   );
@@ -84,12 +87,18 @@ export default function App() {
       setCatalog(await api.catalog(candidate)); // validates the session, nothing else
       const info = await api.version();
       setStt(typeof info.stt === "string" ? info.stt : "none");
-      // Until the settings answer, the microphone stays hidden: available only once it is known to be.
+      // Until the settings answer, the microphone stays hidden: shown once supported is known.
       if (typeof api.getVoiceSettings === "function") {
         void api
           .getVoiceSettings(candidate)
-          .then(setVoice)
-          .catch(() => setVoice(null));
+          .then((next) => {
+            setVoice(next);
+            void syncHostVoicePermission(Boolean(next.enabled && next.available));
+          })
+          .catch(() => {
+            setVoice(null);
+            void syncHostVoicePermission(false);
+          });
       }
       void refreshProvider(candidate);
       sessionStorage.setItem(SESSION_KEY, candidate);
@@ -116,6 +125,7 @@ export default function App() {
     setToken(null);
     setProviderSummary(null);
     setVoice(null);
+    void syncHostVoicePermission(false);
     setReconnecting(false);
     setTab("chat");
     notifyHostDisconnected();
@@ -243,6 +253,10 @@ export default function App() {
           executionMode={executionMode}
           onRequestExecutionMode={handleRequestExecutionMode}
           voiceAvailable={voice?.available ?? false}
+          voiceSupported={voice ? (voice.supported ?? voice.reason === null) : false}
+          voiceEnabled={voice?.enabled ?? false}
+          voiceStt={voice?.stt ?? stt}
+          onRequestVoiceEnabled={handleRequestVoiceEnabled}
           openConversation={openConversation}
           queuedPrompt={queuedPrompt}
           onSessionInvalid={sessionInvalid}

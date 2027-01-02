@@ -77,6 +77,7 @@ describe("Settings STT declaration", () => {
     );
     const toggle = screen.getByRole("switch", { name: "Micrófono para dictar" });
     expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle.closest(".settings-row")).toHaveTextContent("Permitido");
     expect(onRequestVoiceEnabled).not.toHaveBeenCalled();
     fireEvent.click(toggle);
     await waitFor(() => expect(onRequestVoiceEnabled).toHaveBeenCalledWith(false));
@@ -91,9 +92,11 @@ describe("Settings STT declaration", () => {
         onRevoke={() => {}}
       />,
     );
-    expect(screen.getByRole("switch", { name: "Micrófono para dictar" })).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByText(/no hay botón de micrófono y el servidor rechaza/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("switch", { name: "Micrófono para dictar" }));
+    const toggleAfter = screen.getByRole("switch", { name: "Micrófono para dictar" });
+    expect(toggleAfter).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText(/el servidor rechaza cualquier audio/)).toBeInTheDocument();
+    expect(toggleAfter.closest(".settings-row")).toHaveTextContent("Bloqueado");
+    fireEvent.click(toggleAfter);
     await waitFor(() => expect(onRequestVoiceEnabled).toHaveBeenCalledWith(true));
   });
 
@@ -109,6 +112,7 @@ describe("Settings STT declaration", () => {
       />,
     );
     expect(screen.getByText(/MolDesign no concedió el dictado a esta sesión/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Micrófono para dictar" })).toBeDisabled();
   });
 
   it("tells when no local transcription engine is available instead of claiming the mic appears", () => {
@@ -123,7 +127,8 @@ describe("Settings STT declaration", () => {
       />,
     );
     expect(screen.getByText(/No hay motor de transcripción local disponible/)).toBeInTheDocument();
-    expect(screen.queryByText(/el botón del micrófono aparece/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/graba de inmediato/)).not.toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Micrófono para dictar" })).toBeDisabled();
   });
 
   it("offers no switch before the settings are known, and reports when the server refuses", async () => {

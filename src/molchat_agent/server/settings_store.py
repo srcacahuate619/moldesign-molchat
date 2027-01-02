@@ -18,9 +18,10 @@ from typing import Any
 from ..conversation.memory import PersistenciaFallida
 
 DEFAULTS: dict[str, Any] = {
-    #: Whether dictation may be used at all. Off hides the microphone and makes the
-    #: server refuse audio, whatever the interface asks.
-    "voice_enabled": True,
+    #: Whether microphone dictation is granted. Off by default (explicit opt-in):
+    #: when off, clicking the microphone opens the permission prompt and the server
+    #: refuses any audio with 403.
+    "voice_enabled": False,
 }
 
 

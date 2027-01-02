@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import type { ReactElement } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Chat from "./Chat";
@@ -535,5 +536,61 @@ describe("Chat composer and following the conversation", () => {
     } finally {
       Object.defineProperty(window, "parent", { configurable: true, value: originalParent });
     }
+  });
+
+  it("opens the microphone permission dialog when voice is supported but not yet granted, and starts recording after approval", async () => {
+    mockStartVoice.mockReset();
+    mockStartLiveVoice.mockReset();
+    mockStreamVoiceStart.mockReset();
+    mockList.mockResolvedValue([]);
+    const stop = vi.fn().mockResolvedValue(new Blob(["raw"], { type: "audio/webm" }));
+    mockStartVoice.mockResolvedValue({ stop });
+    mockStreamVoiceStart.mockRejectedValue(new Error("no stream"));
+    let enabled = false;
+    let rerenderFn: (ui: ReactElement) => void = () => {};
+    const onRequestVoiceEnabled = vi.fn(async (next: boolean) => {
+      enabled = next;
+      rerenderFn(
+        <Chat
+          token="test-token"
+          lang="es"
+          t={(key) => strings("es")[key]}
+          voiceSupported={true}
+          voiceEnabled={enabled}
+          voiceStt="local"
+          onRequestVoiceEnabled={onRequestVoiceEnabled}
+          onSessionInvalid={() => {}}
+        />,
+      );
+    });
+    const view = render(
+      <Chat
+        token="test-token"
+        lang="es"
+        t={(key) => strings("es")[key]}
+        voiceSupported={true}
+        voiceEnabled={false}
+        voiceStt="local"
+        onRequestVoiceEnabled={onRequestVoiceEnabled}
+        onSessionInvalid={() => {}}
+      />,
+    );
+    rerenderFn = view.rerender;
+
+    const mic = screen.getByRole("button", { name: strings("es")["voice.requestPermission"] });
+    fireEvent.click(mic);
+
+    // Dialog explains what granting permission means; microphone is NOT opened yet.
+    const dialog = screen.getByTestId("voice-permission-dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(/100 % local en este equipo/);
+    expect(mockStartVoice).not.toHaveBeenCalled();
+    expect(onRequestVoiceEnabled).not.toHaveBeenCalled();
+
+    // Approving persists permission, closes the dialog, and starts recording immediately.
+    fireEvent.click(screen.getByRole("button", { name: strings("es")["voice.permAllow"] }));
+    await waitFor(() => expect(onRequestVoiceEnabled).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(screen.queryByTestId("voice-permission-dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(mockStartVoice).toHaveBeenCalledTimes(1));
   });
 });

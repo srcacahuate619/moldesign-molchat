@@ -162,8 +162,9 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
         reason = None if granted else "permiso"
         if reason is None and kind == "none":
             reason = "motor"
-        return {"enabled": enabled, "stt": kind, "available": enabled and reason is None,
-                "reason": reason}
+        supported = reason is None
+        return {"enabled": enabled, "supported": supported, "stt": kind,
+                "available": enabled and supported, "reason": reason}
 
     async def voice_settings(request: Request) -> JSONResponse:
         session = await need_read(request)

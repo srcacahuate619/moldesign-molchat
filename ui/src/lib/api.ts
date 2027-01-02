@@ -187,11 +187,13 @@ export interface ProviderSummary {
 }
 
 export interface VoiceSettings {
-  /** Dictation is switched on in MolChat's settings. */
+  /** Dictation microphone permission is enabled in MolChat's settings. */
   enabled: boolean;
-  /** This session can dictate: on, granted by the host, and with a motor. */
+  /** The host granted `transcribe` and a speech engine is available (mic button can appear). */
+  supported?: boolean;
+  /** This session can dictate right now: enabled, granted by the host, and with a motor. */
   available: boolean;
-  /** Why it is not available: the host did not grant it, or there is no motor. */
+  /** Why dictation cannot work at all: the host did not grant it, or there is no motor. */
   reason: "permiso" | "motor" | null;
   stt: string;
 }
