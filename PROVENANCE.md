@@ -1,5 +1,14 @@
 # Procedencia — MolChat Agent
 
+### tests/server/test_events_flush.py, tests/server/test_harness_modes_routing.py
+
+- Origen: código nuevo de este repositorio.
+- Commit de MolDesign: N/A.
+- Autoría: Johan Amezcua, con colaboración de un agente de código.
+- Transformación: ninguno; pruebas de flush periódico SSE para WebKitGTK, limpieza de métricas de herramientas, modo Asistido, enrutamiento Evaluación vs Batch, filtro de receptores propios y avisos críticos proactivos.
+- Licencia resultante: GPL-3.0-or-later
+- Tests: tests/server/test_events_flush.py, tests/server/test_harness_modes_routing.py.
+
 ### src/molchat_agent/server/settings_store.py, tests/voice/test_voice_settings.py
 
 - Origen: código nuevo de este repositorio.
