@@ -6,12 +6,30 @@ import { strings } from "../lib/i18n";
 
 afterEach(cleanup);
 
-const { mockConfirm, mockCancel, mockPost } = vi.hoisted(() => ({ mockConfirm: vi.fn(), mockCancel: vi.fn(), mockPost: vi.fn() }));
+const { mockConfirm, mockCancel, mockPost, mockPrepareHost, mockCompleteHost, mockRunBatchHost, mockOpenBatchHost } = vi.hoisted(() => ({
+  mockConfirm: vi.fn(),
+  mockCancel: vi.fn(),
+  mockPost: vi.fn(),
+  mockPrepareHost: vi.fn(),
+  mockCompleteHost: vi.fn(),
+  mockRunBatchHost: vi.fn(),
+  mockOpenBatchHost: vi.fn(),
+}));
 
 vi.mock("../lib/deeplinks", () => ({ postToHost: mockPost }));
+vi.mock("../lib/batchHost", () => ({ runBatchCohortInHost: mockRunBatchHost, openBatchInHost: mockOpenBatchHost }));
 vi.mock("../lib/api", async (importOriginal) => {
   const original = await importOriginal<typeof import("../lib/api")>();
-  return { ...original, api: { ...original.api, confirmAction: mockConfirm, cancelAction: mockCancel } };
+  return {
+    ...original,
+    api: {
+      ...original.api,
+      confirmAction: mockConfirm,
+      cancelAction: mockCancel,
+      prepareHostAction: mockPrepareHost,
+      completeHostAction: mockCompleteHost,
+    },
+  };
 });
 
 const t = (key: keyof ReturnType<typeof strings>) => strings("es")[key];
@@ -24,7 +42,15 @@ function renderCard(onSessionInvalid = () => {}) {
   return render(<ActionProposalCard proposal={proposal} token="test-token" t={t} onSessionInvalid={onSessionInvalid} />);
 }
 
-beforeEach(() => { mockConfirm.mockReset(); mockCancel.mockReset(); mockPost.mockReset(); });
+beforeEach(() => {
+  mockConfirm.mockReset();
+  mockCancel.mockReset();
+  mockPost.mockReset();
+  mockPrepareHost.mockReset();
+  mockCompleteHost.mockReset();
+  mockRunBatchHost.mockReset();
+  mockOpenBatchHost.mockReset();
+});
 
 describe("ActionProposalCard", () => {
   it("shows what would happen and does nothing until the person confirms", () => {
@@ -130,6 +156,37 @@ describe("ActionProposalCard", () => {
     render(<ActionProposalCard proposal={external} token="test-token" t={t} executionMode="turbo" onSessionInvalid={() => {}} />);
     await waitFor(() => expect(mockConfirm).toHaveBeenCalledExactlyOnceWith("test-token", "p-ext2"));
     await screen.findByText("Receptor importado como USR_FBC2B4.");
+  });
+
+  it("drives hosted batch_screening through prepareHost -> runBatchCohortInHost -> completeHost and offers Abrir Batch", async () => {
+    const fakeParent = { postMessage: vi.fn() };
+    const origParent = window.parent;
+    Object.defineProperty(window, "parent", { configurable: true, value: fakeParent });
+    try {
+      mockPrepareHost.mockResolvedValueOnce({
+        id: "p-batch-host",
+        state: "running",
+        spec: { target_pdb_id: "8T69", molecules: [{ name: "A", smiles: "CCO" }, { name: "B", smiles: "CCN" }] },
+      });
+      mockRunBatchHost.mockResolvedValueOnce({ status: "started", run_id: "run-999999", cohort_id: "coh-111111" });
+      mockCompleteHost.mockResolvedValueOnce({
+        id: "p-batch-host",
+        state: "done",
+        outcome: { status: "started", batch_id: "run-999999", cohort_id: "coh-111111", message: "Cohorte iniciada en la pestaña Batch." },
+      });
+      const batch = { id: "p-batch-host", kind: "batch_screening" as const, title: "Lanzar cribado por lotes (Batch)", lines: ["Receptor 8T69"] };
+      render(<ActionProposalCard proposal={batch} token="test-token" t={t} executionMode="assisted" onSessionInvalid={() => {}} />);
+      fireEvent.click(screen.getByText("Confirmar"));
+      await screen.findByText(/Cohorte iniciada en la pestaña Batch/);
+      expect(mockPrepareHost).toHaveBeenCalledExactlyOnceWith("test-token", "p-batch-host");
+      expect(mockRunBatchHost).toHaveBeenCalledExactlyOnceWith("8T69", [{ name: "A", smiles: "CCO" }, { name: "B", smiles: "CCN" }], "Lanzar cribado por lotes (Batch)");
+      expect(mockCompleteHost).toHaveBeenCalledExactlyOnceWith("test-token", "p-batch-host", { status: "started", run_id: "run-999999", cohort_id: "coh-111111" });
+      expect(mockConfirm).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText("Abrir Batch"));
+      expect(mockOpenBatchHost).toHaveBeenCalledWith("run-999999");
+    } finally {
+      Object.defineProperty(window, "parent", { configurable: true, value: origParent });
+    }
   });
 });
 

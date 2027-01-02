@@ -55,8 +55,9 @@ export function validWorkflows(value: unknown): WorkflowProposal[] {
     if (!Array.isArray(p["lines"]) || p["lines"].length > 16 || !p["lines"].every((l) => typeof l === "string" && l.length <= 500)) return [];
     if (!Array.isArray(p["molecules"]) || p["molecules"].length > 12 || !p["molecules"].every((m) => typeof m === "string" && m.length <= 80)) return [];
     const steps = Array.isArray(p["steps"]) ? (p["steps"] as unknown[]).filter((step): step is TimelineStep => typeof step === "string" && STEPS.includes(step as TimelineStep)) : undefined;
+    const hasThreshold = typeof p["has_threshold"] === "boolean" ? p["has_threshold"] : undefined;
     return [{ id: p["id"], kind: "iteration", digest: p["digest"], title: p["title"], lines: p["lines"] as string[], molecules: p["molecules"] as string[],
-      ...(steps ? { steps } : {}) }];
+      ...(steps ? { steps } : {}), ...(hasThreshold !== undefined ? { has_threshold: hasThreshold } : {}) }];
   }).slice(0, 1);
 }
 
@@ -152,6 +153,7 @@ export default function IterationCard({
   executionMode?: ExecutionMode;
 }) {
   const [savedAsPlan, setSavedAsPlan] = useState(false);
+  const [downloadedFile, setDownloadedFile] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("pending");
   const [rows, setRows] = useState<Row[]>(() => proposal.molecules.map(blank));
   const [message, setMessage] = useState<string | null>(null);
@@ -344,6 +346,8 @@ export default function IterationCard({
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10000);
       notifyHost(notice, "done", saveAs);
+      setDownloadedFile(name);
+      window.setTimeout(() => setDownloadedFile((cur) => (cur === name ? null : cur)), 5000);
     } catch { notifyHost(notice, "failed", saveAs); setProblem(t("iteration.downloadFailed")); }
   };
 
@@ -355,7 +359,15 @@ export default function IterationCard({
   }, [phase, rows, timeline, summary, message, proposal, t]);
   useEffect(() => () => { reportStatus(`iteration:${proposal.id}`, null); reportProgress(`iteration:${proposal.id}`, null); }, [proposal.id]);
 
-  const label = (row: Row) => (row.outcome ? t(`iteration.reading.${row.outcome}` as StringKey) : t(`iteration.state.${row.status}` as StringKey));
+  const hasThreshold = proposal.has_threshold !== false;
+  const label = (row: Row) => {
+    if (row.outcome) {
+      if (!hasThreshold && row.outcome === "qualifies") return t("iteration.reading.validNoThreshold");
+      if (!hasThreshold && row.outcome === "near") return t("iteration.reading.nearNoThreshold");
+      return t(`iteration.reading.${row.outcome}` as StringKey);
+    }
+    return t(`iteration.state.${row.status}` as StringKey);
+  };
   const files = summary ? Object.keys(summary.files) : [];
   return (
     <div className="action-card iteration-card" role="group" aria-label={t("iteration.group")} data-phase={phase}>
@@ -380,12 +392,25 @@ export default function IterationCard({
         <table className="iteration-table">
           <thead><tr><th>{t("iteration.colMolecule")}</th><th>{t("iteration.colState")}</th><th>{t("iteration.colVina")}</th><th>{t("iteration.colControls")}</th></tr></thead>
           <tbody>
-            {proposal.molecules.map((name, index) => (
-              <tr key={index} data-outcome={rows[index].outcome ?? rows[index].status} title={rows[index].reason ?? undefined}>
-                <td>{name}</td><td>{label(rows[index])}</td>
-                <td>{rows[index].vina === null ? "—" : rows[index].vina}</td><td>{rows[index].physical ?? "—"}</td>
-              </tr>
-            ))}
+            {proposal.molecules.map((name, index) => {
+              const row = rows[index];
+              const showInlineReason =
+                Boolean(row.reason)
+                && (row.status === "failed" || row.status === "timeout" || row.status === "unknown");
+              return (
+                <>
+                  <tr key={`${index}-main`} data-outcome={row.outcome ?? row.status} title={row.reason ?? undefined}>
+                    <td>{name}</td><td>{label(row)}</td>
+                    <td>{row.vina === null ? "—" : row.vina}</td><td>{row.physical ?? "—"}</td>
+                  </tr>
+                  {showInlineReason && (
+                    <tr key={`${index}-reason`} className="iteration-reason-row" data-testid="iteration-row-reason">
+                      <td colSpan={4}>{row.reason}</td>
+                    </tr>
+                  )}
+                </>
+              );
+            })}
           </tbody>
         </table>
       )}
@@ -421,20 +446,30 @@ export default function IterationCard({
           <p><strong>{t("iteration.done")}</strong></p>
           {summary.selected ? (
             <ul>
-              <li>{t("iteration.selected")}: {summary.selected.name} · Vina {summary.selected.vina_kcal_mol ?? "—"} kcal/mol · {summary.selected.physical_status ?? "—"}</li>
+              <li>{hasThreshold ? t("iteration.selected") : t("iteration.bestVina")}: {summary.selected.name} · Vina {summary.selected.vina_kcal_mol ?? "—"} kcal/mol · {summary.selected.physical_status ?? "—"}</li>
               {summary.saved && <li>{t("iteration.saved")}: {summary.saved}</li>}
               {summary.video && <li>{t("iteration.video")}: {summary.video}</li>}
               {summary.videoPending && <li role="status">{t("iteration.videoRendering")}</li>}
               {videoAdded && <li>{t("iteration.videoAdded")}</li>}
               {summary.preparation && <li>{t("iteration.preparation")}: {summary.preparation}</li>}
             </ul>
-          ) : summary.state !== "interrupted" && summary.state !== "failed" ? <p>{t("iteration.noneQualified")}</p> : null}
+          ) : summary.state !== "interrupted" && summary.state !== "failed" ? (
+            <p>{hasThreshold ? t("iteration.noneQualified") : t("iteration.nonePassedNoThreshold")}</p>
+          ) : null}
           {summary.notes.length > 0 && <ul>{summary.notes.map((note, index) => <li key={index} className="muted">{note}</li>)}</ul>}
           <div className="action-buttons">
-            {files.includes("cuaderno.pdf") && <button type="button" className="btn-primary btn-sm" onClick={() => void download("cuaderno.pdf")}>{t("iteration.notebook")}</button>}
-            {files.includes("cuaderno.md") && !files.includes("cuaderno.pdf") && <button type="button" className="btn-primary btn-sm" onClick={() => void download("cuaderno.md")}>{t("iteration.notebookMd")}</button>}
+            {files.includes("cuaderno.pdf") && (
+              <button type="button" className="btn-primary btn-sm" onClick={() => void download("cuaderno.pdf")}>
+                {downloadedFile === "cuaderno.pdf" ? `✓ ${t("iteration.downloadedHint")}` : t("iteration.notebook")}
+              </button>
+            )}
+            {files.includes("cuaderno.md") && (
+              <button type="button" className="btn-ghost btn-sm" onClick={() => void download("cuaderno.md")}>
+                {downloadedFile === "cuaderno.md" ? `✓ ${t("iteration.downloadedHint")}` : t("iteration.notebookMd")}
+              </button>
+            )}
             {files.includes("entrega.zip") && <button type="button" className="btn-ghost btn-sm" onClick={() => void download("entrega.zip")}>
-              {t(summary.videoPending ? "iteration.deliverableNow" : "iteration.deliverable")}</button>}
+              {downloadedFile === "entrega.zip" ? `✓ ${t("iteration.downloadedHint")}` : t(summary.videoPending ? "iteration.deliverableNow" : "iteration.deliverable")}</button>}
             {onSavePlan && (
               <button
                 type="button"

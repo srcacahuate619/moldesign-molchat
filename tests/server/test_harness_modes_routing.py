@@ -387,3 +387,118 @@ async def test_assign_receptor_succeeds_first_try_for_imported_receptor_and_uuid
     case_rec_events3 = [e for e in ev3 if e.get("type") == "case_receptor"]
     assert len(case_rec_events3) == 1
     assert case_rec_events3[0]["pdb_id"] == "USR_FBC2B4"
+
+
+def test_threshold_free_view_outcome_text_and_notebook():
+    from molchat_agent.workflows.iteration import IterationOutcome, MoleculeRecord
+    from molchat_agent.workflows.notebook import build_notebook, render_markdown
+    from molchat_agent.workflows.service import workflow_outcome_text
+
+    spec = IterationSpec.from_dict({
+        "case_name": "Serie VMAT2",
+        "pdb_id": "8T69",
+        "molecules": [{"name": "Ibuprofeno", "smiles": "CC(C)Cc1ccc(C(C)C(=O)O)cc1"}],
+    })
+    wf = WorkflowProposal("f" * 32, "user-1", None, spec, 9999)
+    view = wf.view()
+    assert view["has_threshold"] is False
+
+    wf.summary = {
+        "state": "completed",
+        "selected": {"name": "Ibuprofeno", "vina_kcal_mol": -8.285, "physical_status": "passed", "task_id": "t-1"},
+        "saved": None,
+        "video": None,
+    }
+    text = workflow_outcome_text(wf)
+    assert "Mejor energía de Vina" in text
+    assert "cumplió la regla" not in text
+
+    outcome = IterationOutcome(
+        state="completed",
+        digest=spec.digest,
+        spec=spec.as_dict(),
+        records=[
+            MoleculeRecord(
+                index=1,
+                name="Ibuprofeno",
+                smiles="CC(C)Cc1ccc(C(C)C(=O)O)cc1",
+                status="evaluated",
+                outcome="qualifies",
+                affinity_kcal=-8.285,
+                physical_status="passed",
+                task_id="t-1",
+            )
+        ],
+        selected=1,
+    )
+    nb = build_notebook(outcome, approved_at="2027-01-02T00:00:00Z", finished_at="2027-01-02T00:01:00Z")
+    assert nb["molecules"][0]["reading"] == "evaluada (válida)"
+    md = render_markdown(nb)
+    assert "evaluada (válida)" in md
+    assert "cumple la regla" not in md
+
+
+@pytest.mark.asyncio
+async def test_batch_host_prepare_complete_roundtrip_and_unsupported_rollback(tmp_path):
+    def host(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/evaluation/batch/run-cohort-42":
+            return httpx.Response(404, json={"detail": "not found"})
+        if req.url.path == "/evaluation/cohort-runs/run-cohort-42":
+            return httpx.Response(
+                200,
+                json={"id": "run-cohort-42", "cohort_id": "coh-99", "status": "running", "progress": {"total_rows": 2, "eligible_rows": 2, "completed_rows": 1, "failed_rows": 0}},
+            )
+        return httpx.Response(200, json={})
+
+    state, _reg, headers = _state_for(tmp_path, host)
+    conv_id = state.memory.create_conversation("user-1")
+    prop = Proposal(
+        "b" * 32,
+        "user-1",
+        conv_id,
+        BATCH,
+        {"target_pdb_id": "8T69", "molecules": [{"name": "A", "smiles": "CCO"}, {"name": "B", "smiles": "CCN"}]},
+        {"title": "Lanzar cribado por lotes (Batch)", "lines": ["Receptor 8T69"]},
+        9999999999.0,
+    )
+    state.proposals[prop.id] = prop
+    app = create_app(state, allowed_hosts=("testserver",))
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        # 1) Prepare host -> locks running & returns spec
+        r1 = await client.post(f"/v1/actions/{prop.id}/prepare-host", headers=headers)
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["state"] == "running"
+        assert d1["spec"]["target_pdb_id"] == "8T69"
+        assert len(d1["spec"]["molecules"]) == 2
+
+        # 2) Unsupported rolls back to pending cleanly
+        r2 = await client.post(f"/v1/actions/{prop.id}/complete-host", headers=headers, json={"status": "unsupported"})
+        assert r2.status_code == 200
+        assert r2.json()["state"] == "pending"
+        assert prop.state == "pending"
+
+        # 3) Prepare again and complete with started cohort run
+        r3 = await client.post(f"/v1/actions/{prop.id}/prepare-host", headers=headers)
+        assert r3.status_code == 200
+        r4 = await client.post(
+            f"/v1/actions/{prop.id}/complete-host",
+            headers=headers,
+            json={"status": "started", "run_id": "run-cohort-42", "cohort_id": "coh-99"},
+        )
+        assert r4.status_code == 200
+        d4 = r4.json()
+        assert d4["state"] == "done"
+        assert d4["outcome"]["status"] == "started"
+        assert d4["outcome"]["batch_id"] == "run-cohort-42"
+        assert d4["outcome"]["cohort_id"] == "coh-99"
+
+    # 4) get_batch_status_tool falls back to /evaluation/cohorts/runs/{id} when /evaluation/batch/{id} 404s
+    from molchat_agent.conversation.product_actions import get_batch_status_tool
+
+    status = await get_batch_status_tool(state.bridge.with_token("host-tok")).execute({"batch_id": "run-cohort-42"})
+    assert status["status"] == "ok"
+    assert status["cohort_id"] == "coh-99"
+    assert status["batch_status"] == "running"
+

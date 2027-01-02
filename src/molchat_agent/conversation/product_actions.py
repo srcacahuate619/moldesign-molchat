@@ -834,6 +834,12 @@ def outcome_text(proposal: Proposal, outcome: dict[str, Any]) -> str:
     if status == "started" and proposal.kind == PHOTOS:
         return f"{what}: sesión de fotos en cola en Molcy (trabajo {outcome['job_id']}). Puedes ver las tomas en la pestaña Molcy o preguntarme cómo va."
     if status == "started" and proposal.kind == BATCH:
+        if outcome.get("cohort_id"):
+            return (
+                f"{what}: cohorte iniciada en la pestaña Batch "
+                f"(corrida {outcome.get('batch_id')}) con {outcome.get('total_molecules')} moléculas. "
+                "Puedes cambiar de pestaña libremente y volver a Batch cuando quieras."
+            )
         return f"{what}: lote iniciado ({outcome.get('batch_id')}) con {outcome.get('total_molecules')} moléculas. Puedes preguntarme su estado cuando quieras."
     if status == "saved":
         return f"{what}: la corrida quedó guardada en Moldex."
@@ -1179,6 +1185,23 @@ def get_batch_status_tool(bridge: MolDesignBridge) -> Tool:
             return {"status": "invalid", "message": "Identificador de lote no válido."}
         code, data = await _http(bridge, "GET", f"/evaluation/batch/{batch_id}")
         if code in (403, 404):
+            c_code, c_data = await _http(bridge, "GET", f"/evaluation/cohort-runs/{batch_id}")
+            if c_code == 200 and isinstance(c_data, dict):
+                prog = c_data.get("progress") if isinstance(c_data.get("progress"), dict) else {}
+                return {
+                    "status": "ok",
+                    "source": "MolDesign GET /evaluation/cohort-runs",
+                    "batch_id": c_data.get("id", batch_id),
+                    "cohort_id": c_data.get("cohort_id"),
+                    "batch_status": c_data.get("status"),
+                    "total": prog.get("eligible_rows", prog.get("total_rows", c_data.get("total"))),
+                    "completed": prog.get("completed_rows", c_data.get("completed")),
+                    "failed": prog.get("failed_rows", c_data.get("failed")),
+                    "note": (
+                        "Esta corrida vive como Cohorte durable en la pestaña Batch (`/evaluation/cohort-runs/{id}`). "
+                        "Puedes ver su evidencia, filtrar resultados y exportar el informe PDF/ZIP desde la pestaña Batch."
+                    ),
+                }
             return {"status": "not_found", "batch_id": batch_id}
         if code != 200 or not isinstance(data, dict):
             return {"status": "unavailable", "message": "No se pudo consultar el estado del lote en MolDesign."}

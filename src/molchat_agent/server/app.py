@@ -610,6 +610,87 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             record_outcome(proposal)
         return JSONResponse({"id": proposal.id, "state": proposal.state, "outcome": proposal.outcome})
 
+    async def action_prepare_host(request: Request) -> JSONResponse:
+        """Hand a confirmed batch_screening spec to the MolDesign host UI (Cohortes) so it runs visibly."""
+        session = await need_chat(request)
+        proposal = find_proposal(request, session)
+        if proposal is None:
+            return _error(404, "propuesta no encontrada o caducada")
+        if proposal.kind != "batch_screening":
+            return _error(400, "esta acción no se ejecuta en la interfaz del anfitrión")
+        if proposal.state == "running":
+            return _error(409, "la propuesta ya se está ejecutando")
+        if proposal.state != "pending":
+            return JSONResponse({"id": proposal.id, "state": proposal.state, "outcome": proposal.outcome})
+        if not state.hosted or state.bridge is None:
+            return _error(409, "se necesita MolDesign para ejecutar esta acción")
+        proposal.state = "running"
+        return JSONResponse({
+            "id": proposal.id,
+            "state": "running",
+            "spec": {
+                "target_pdb_id": str(proposal.spec.get("target_pdb_id") or ""),
+                "molecules": [
+                    {"name": str(m.get("name") or ""), "smiles": str(m.get("smiles") or "")}
+                    for m in (proposal.spec.get("molecules") or [])
+                    if isinstance(m, dict)
+                ],
+            },
+        })
+
+    async def action_complete_host(request: Request) -> JSONResponse:
+        """Record the outcome of a host-driven batch_screening Cohort launch (or release on unsupported)."""
+        session = await need_chat(request)
+        proposal = find_proposal(request, session)
+        if proposal is None:
+            return _error(404, "propuesta no encontrada o caducada")
+        if proposal.kind != "batch_screening":
+            return _error(400, "esta acción no se ejecuta en la interfaz del anfitrión")
+        if proposal.state != "running":
+            return JSONResponse({"id": proposal.id, "state": proposal.state, "outcome": proposal.outcome})
+        payload = await read_json(request)
+        allowed = {"started", "blocked", "busy", "failed", "cancelled", "unknown", "unsupported"}
+        if not isinstance(payload, dict) or payload.get("status") not in allowed:
+            return _error(400, "resultado no válido")
+        status = str(payload["status"])
+        if status == "unsupported":
+            proposal.state = "pending"
+            return JSONResponse({"id": proposal.id, "state": "pending", "outcome": None})
+        reason = payload.get("reason")
+        clean_reason = reason.strip()[:300] if isinstance(reason, str) and reason.strip() else None
+        total = len(proposal.spec.get("molecules") or [])
+        if status == "started":
+            run_id = payload.get("run_id")
+            cohort_id = payload.get("cohort_id")
+            if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,80}", run_id):
+                return _error(400, "run_id no válido")
+            clean_cohort = cohort_id if isinstance(cohort_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{6,80}", cohort_id) else None
+            outcome: dict[str, Any] = {
+                "status": "started",
+                "batch_id": run_id,
+                **({"cohort_id": clean_cohort} if clean_cohort else {}),
+                "total_molecules": total,
+                "message": (
+                    f"Cohorte iniciada en la pestaña Batch (corrida {run_id}) con {total} moléculas. "
+                    "Puedes cambiar de pestaña libremente y volver a Batch cuando quieras."
+                ),
+            }
+            proposal.outcome, proposal.state = outcome, "done"
+            record_outcome(proposal)
+            return JSONResponse({"id": proposal.id, "state": proposal.state, "outcome": outcome})
+        if status == "cancelled":
+            proposal.state = "cancelled"
+            proposal.outcome = {"status": "cancelled", "message": "Cancelado; no se hizo nada."}
+            record_outcome(proposal)
+            return JSONResponse({"id": proposal.id, "state": proposal.state, "outcome": proposal.outcome})
+        proposal.state = "done"
+        proposal.outcome = {
+            "status": status,
+            "message": clean_reason or "No se pudo lanzar la cohorte en la pestaña Batch.",
+        }
+        record_outcome(proposal)
+        return JSONResponse({"id": proposal.id, "state": proposal.state, "outcome": proposal.outcome})
+
     async def action_file(request: Request) -> Response:
         session = await need_chat(request)
         proposal = find_proposal(request, session)
@@ -1448,6 +1529,8 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             Route("/v1/case-status-requests/{request_id}/result", case_status_result, methods=["POST"]),
             Route("/v1/molcy-requests/{request_id}/result", molcy_result, methods=["POST"]),
             Route("/v1/actions/{action_id}/confirm", action_confirm, methods=["POST"]),
+            Route("/v1/actions/{action_id}/prepare-host", action_prepare_host, methods=["POST"]),
+            Route("/v1/actions/{action_id}/complete-host", action_complete_host, methods=["POST"]),
             Route("/v1/actions/{action_id}/cancel", action_cancel, methods=["POST"]),
             Route("/v1/actions/{action_id}/file", action_file, methods=["GET"]),
             Route("/v1/workflows/{workflow_id}", workflow_get, methods=["GET"]),

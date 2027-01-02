@@ -280,7 +280,8 @@ class WorkflowProposal:
         steps = ["case", "receptor", "molecules"] + (["moldex"] if spec.save else []) + (["video"] if spec.video else []) \
             + (["preparation"] if spec.preparation else []) + (["deliverable"] if spec.package else [])
         return {"id": self.id, "kind": "iteration", "digest": spec.digest, "title": tr("Iteración de moléculas", "Molecule iteration"),
-                "lines": spec.card_lines(), "molecules": [m.name for m in spec.molecules], "steps": steps}
+                "lines": spec.card_lines(), "molecules": [m.name for m in spec.molecules], "steps": steps,
+                "has_threshold": spec.threshold_kcal is not None}
 
 
 def new_workflow(workflows: dict[str, WorkflowProposal], owner: str, conv_id: str | None,
@@ -353,20 +354,31 @@ def workflow_outcome_text(proposal: WorkflowProposal) -> str:
     parts = [tr(f"Iteración «{proposal.spec.case_name}» terminada: {done} de {total} moléculas evaluadas.",
                 f"Iteration “{proposal.spec.case_name}” finished: {done} of {total} molecules docked.")]
     selected = summary.get("selected")
+    has_threshold = proposal.spec.threshold_kcal is not None
     if selected:
         energy = selected.get("vina_kcal_mol")
         physical = selected.get('physical_status') or tr('no evaluados', 'not evaluated')
-        parts.append(tr(f"Cumplió la regla {selected['name']}: energía de Vina {energy:g} kcal/mol, controles físicos "
-                        f"«{physical}» (tarea {selected['task_id']}).",
-                        f"{selected['name']} met the rule: Vina energy {energy:g} kcal/mol, physical checks "
-                        f"“{physical}” (task {selected['task_id']})."))
+        if has_threshold:
+            parts.append(tr(f"Cumplió la regla {selected['name']}: energía de Vina {energy:g} kcal/mol, controles físicos "
+                            f"«{physical}» (tarea {selected['task_id']}).",
+                            f"{selected['name']} met the rule: Vina energy {energy:g} kcal/mol, physical checks "
+                            f"“{physical}” (task {selected['task_id']})."))
+        else:
+            parts.append(tr(f"Mejor energía de Vina (controles físicos superados): {selected['name']} ({energy:g} kcal/mol, "
+                            f"controles «{physical}», tarea {selected['task_id']}).",
+                            f"Best Vina energy (physical checks passed): {selected['name']} ({energy:g} kcal/mol, "
+                            f"checks “{physical}”, task {selected['task_id']})."))
         for label, key in (("Moldex", "saved"), (tr("vídeo de Molcy", "Molcy video"), "video"),
                            (tr("Preparación", "Preparation"), "preparation")):
             if summary.get(key):
                 parts.append(f"{label}: {summary[key]}.")
     else:
-        parts.append(tr("Ninguna molécula cumplió la regla; no se guardó nada ni se pidió el vídeo.",
-                        "No molecule met the rule; nothing was saved and no video was requested."))
+        if has_threshold:
+            parts.append(tr("Ninguna molécula cumplió la regla; no se guardó nada ni se pidió el vídeo.",
+                            "No molecule met the rule; nothing was saved and no video was requested."))
+        else:
+            parts.append(tr("Ninguna molécula completó la evaluación con controles físicos superados; no se guardó nada ni se pidió el vídeo.",
+                            "No molecule completed docking with passing physical checks; nothing was saved and no video was requested."))
     if "entrega.zip" in (summary.get("files") or {}):
         where = (summary.get("paths") or {}).get("entrega.zip")
         parts.append(tr("Entrega lista", "Delivery ready") + (f": {where}" if where else "."))

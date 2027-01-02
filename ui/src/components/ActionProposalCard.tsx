@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api, type ActionOutcome, type ActionProposal } from "../lib/api";
+import { openBatchInHost, runBatchCohortInHost } from "../lib/batchHost";
 import type { ExecutionMode } from "../lib/hostSession";
 import { postToHost } from "../lib/deeplinks";
 import { newNoticeId, notifyHost } from "../lib/hostNotify";
@@ -103,6 +104,37 @@ export default function ActionProposalCard({
     setProblem(null);
     setPhase("running");
     try {
+      const isHosted = typeof window !== "undefined" && window.parent !== window;
+      if (
+        decision === "confirm"
+        && proposal.kind === "batch_screening"
+        && isHosted
+        && typeof api.prepareHostAction === "function"
+        && typeof api.completeHostAction === "function"
+      ) {
+        const prep = await api.prepareHostAction(token, proposal.id);
+        if (prep.state === "running" && prep.spec) {
+          const hostResult = await runBatchCohortInHost(
+            prep.spec.target_pdb_id,
+            prep.spec.molecules,
+            proposal.title,
+          );
+          if (hostResult.status === "unsupported") {
+            await api.completeHostAction(token, proposal.id, { status: "unsupported" });
+            const fallback = await api.confirmAction(token, proposal.id);
+            const fallbackState: "done" | "cancelled" = fallback.state === "cancelled" ? "cancelled" : "done";
+            settle(fallbackState, fallback.outcome);
+            return;
+          }
+          const completed = await api.completeHostAction(token, proposal.id, hostResult);
+          const completedState: "done" | "cancelled" = completed.state === "cancelled" ? "cancelled" : "done";
+          settle(completedState, completed.outcome);
+          return;
+        }
+        const prepState: "done" | "cancelled" = prep.state === "cancelled" ? "cancelled" : "done";
+        settle(prepState, prep.outcome ?? null);
+        return;
+      }
       const resolution = decision === "confirm"
         ? await api.confirmAction(token, proposal.id)
         : await api.cancelAction(token, proposal.id);
@@ -130,6 +162,10 @@ export default function ActionProposalCard({
 
   const done = outcome !== null && ["started", "saved", "completed", "exported", "created", "imported"].includes(outcome.status);
   const jobId = outcome?.status === "started" && typeof outcome.job_id === "string" ? outcome.job_id : null;
+  const batchId =
+    proposal.kind === "batch_screening" && outcome?.status === "started" && typeof outcome.batch_id === "string"
+      ? outcome.batch_id
+      : null;
   const downloadFile =
     outcome?.status === "exported" && outcome.download_available && typeof outcome.filename === "string"
       ? outcome.filename
@@ -176,6 +212,7 @@ export default function ActionProposalCard({
         <p role="status" className={done ? "action-result" : "action-result error"}>
           {outcome?.message ?? ""}
           {jobId && <> <button type="button" onClick={() => postToHost({ kind: "open_molcy", job_id: jobId })}>{t("action.openMolcy")}</button></>}
+          {batchId && <> <button type="button" onClick={() => openBatchInHost(batchId)}>{t("action.openBatch")}</button></>}
           {downloadFile && (
             <>
               {" "}

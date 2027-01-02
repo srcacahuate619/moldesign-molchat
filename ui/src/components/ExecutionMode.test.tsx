@@ -40,7 +40,9 @@ describe("DEC-03: selector de permisos de ejecución en Chat y Ajustes", () => {
       />,
     );
     const trigger = screen.getByTestId("molchat-mode-trigger");
+    expect(trigger.className).toContain("mode-notch");
     expect(trigger.textContent).toContain("Pedir revisión");
+    expect(screen.queryByTestId("molchat-mode-popover")).toBeNull();
     fireEvent.click(trigger);
     const popover = screen.getByTestId("molchat-mode-popover");
     expect(popover.textContent).toContain("Cada acción, propuesta y plan requiere aprobación manual.");
@@ -48,8 +50,14 @@ describe("DEC-03: selector de permisos de ejecución en Chat y Ajustes", () => {
     expect(popover.textContent).toContain("pide permiso en planes, descargas externas y trabajos masivos");
     expect(popover.textContent).toContain("Nunca omite permisos de red externa");
 
+    // Clicking the notch again toggles it closed cleanly.
+    fireEvent.click(trigger);
+    expect(screen.queryByTestId("molchat-mode-popover")).toBeNull();
+
+    fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Asistido/i }));
     expect(onRequest).toHaveBeenCalledWith("assisted");
+    expect(screen.queryByTestId("molchat-mode-popover")).toBeNull();
 
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Turbo/i }));

@@ -868,7 +868,9 @@ export default function Chat({
                       onSavePlan={saveWorkflowAsPlan}
                     />
                   ))}
-                {message.role === "assistant" && message.notebook && (
+                {message.role === "assistant" &&
+                  message.notebook &&
+                  (message.workflows ?? []).length === 0 && (
                   <div className="turn-notebook-bar" role="group" aria-label={t("chat.notebookPdf")}>
                     {message.notebook.files.includes("cuaderno.pdf") && (
                       <button
@@ -997,6 +999,104 @@ export default function Chat({
             send(input);
           }}
         >
+          {onRequestExecutionMode && (
+            <div className="mode-notch-anchor">
+              <div className="mode-picker" ref={modePickerRef}>
+                {modeMenuOpen && (
+                  <div
+                    className="mode-popover"
+                    role="menu"
+                    aria-label={t("permissions.title")}
+                    data-testid="molchat-mode-popover"
+                  >
+                    <div className="mode-popover-header">{t("permissions.title")}</div>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={executionMode === "review"}
+                      className={`mode-option ${executionMode === "review" ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setModeMenuOpen(false);
+                        onRequestExecutionMode("review");
+                      }}
+                    >
+                      <span className="mode-option-icon" aria-hidden="true">🔒</span>
+                      <span className="mode-option-body">
+                        <strong>{t("permissions.reviewTitle")}</strong>
+                        <span>{t("permissions.reviewDesc")}</span>
+                      </span>
+                      {executionMode === "review" && <span className="mode-option-check" aria-hidden="true">✓</span>}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={executionMode === "assisted"}
+                      className={`mode-option ${executionMode === "assisted" ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setModeMenuOpen(false);
+                        onRequestExecutionMode("assisted");
+                      }}
+                    >
+                      <span className="mode-option-icon" aria-hidden="true">⚖️</span>
+                      <span className="mode-option-body">
+                        <strong>
+                          {t("permissions.assistedTitle")}{" "}
+                          <span className="mode-option-tag">{t("permissions.assistedBadge")}</span>
+                        </strong>
+                        <span>{t("permissions.assistedDesc")}</span>
+                      </span>
+                      {executionMode === "assisted" && <span className="mode-option-check" aria-hidden="true">✓</span>}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={executionMode === "turbo"}
+                      className={`mode-option ${executionMode === "turbo" ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setModeMenuOpen(false);
+                        onRequestExecutionMode("turbo");
+                      }}
+                    >
+                      <span className="mode-option-icon" aria-hidden="true">⚡</span>
+                      <span className="mode-option-body">
+                        <strong>
+                          {t("permissions.turboTitle")}{" "}
+                          <span className="mode-option-tag">{t("permissions.turboFromSettings")}</span>
+                        </strong>
+                        <span>{t("permissions.turboDesc")}</span>
+                      </span>
+                      {executionMode === "turbo" && <span className="mode-option-check" aria-hidden="true">✓</span>}
+                    </button>
+                    <div className="mode-popover-foot">
+                      <span aria-hidden="true">ⓘ</span>
+                      <span>{t("permissions.safetyNote")}</span>
+                    </div>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className={`mode-pill mode-notch ${executionMode === "turbo" ? "is-turbo" : executionMode === "assisted" ? "is-assisted" : ""}`}
+                  data-testid="molchat-mode-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={modeMenuOpen}
+                  title={t("permissions.title")}
+                  onClick={() => setModeMenuOpen((open) => !open)}
+                >
+                  <span aria-hidden="true">
+                    {executionMode === "turbo" ? "⚡" : executionMode === "assisted" ? "⚖️" : "🔒"}
+                  </span>
+                  <span className="mode-notch-label">
+                    {executionMode === "turbo"
+                      ? t("permissions.turboTitle")
+                      : executionMode === "assisted"
+                        ? t("permissions.assistedTitle")
+                        : t("permissions.reviewTitle")}
+                  </span>
+                  <span className="mode-pill-caret" aria-hidden="true">⌄</span>
+                </button>
+              </div>
+            </div>
+          )}
           <div className="chat-input-row">
             {showVoiceButton && (
               <VoiceButton
@@ -1084,103 +1184,6 @@ export default function Chat({
               <span className="visually-hidden">{t("chat.send")}</span>
             </button>
           </div>
-          {onRequestExecutionMode && (
-            <div className="chat-composer-footer">
-              <div className="mode-picker" ref={modePickerRef}>
-                {modeMenuOpen && (
-                  <div
-                    className="mode-popover"
-                    role="menu"
-                    aria-label={t("permissions.title")}
-                    data-testid="molchat-mode-popover"
-                  >
-                    <div className="mode-popover-header">{t("permissions.title")}</div>
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={executionMode === "review"}
-                      className={`mode-option ${executionMode === "review" ? "is-selected" : ""}`}
-                      onClick={() => {
-                        setModeMenuOpen(false);
-                        onRequestExecutionMode("review");
-                      }}
-                    >
-                      <span className="mode-option-icon" aria-hidden="true">🔒</span>
-                      <span className="mode-option-body">
-                        <strong>{t("permissions.reviewTitle")}</strong>
-                        <span>{t("permissions.reviewDesc")}</span>
-                      </span>
-                      {executionMode === "review" && <span className="mode-option-check" aria-hidden="true">✓</span>}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={executionMode === "assisted"}
-                      className={`mode-option ${executionMode === "assisted" ? "is-selected" : ""}`}
-                      onClick={() => {
-                        setModeMenuOpen(false);
-                        onRequestExecutionMode("assisted");
-                      }}
-                    >
-                      <span className="mode-option-icon" aria-hidden="true">⚖️</span>
-                      <span className="mode-option-body">
-                        <strong>
-                          {t("permissions.assistedTitle")}{" "}
-                          <span className="mode-option-tag">{t("permissions.assistedBadge")}</span>
-                        </strong>
-                        <span>{t("permissions.assistedDesc")}</span>
-                      </span>
-                      {executionMode === "assisted" && <span className="mode-option-check" aria-hidden="true">✓</span>}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={executionMode === "turbo"}
-                      className={`mode-option ${executionMode === "turbo" ? "is-selected" : ""}`}
-                      onClick={() => {
-                        setModeMenuOpen(false);
-                        onRequestExecutionMode("turbo");
-                      }}
-                    >
-                      <span className="mode-option-icon" aria-hidden="true">⚡</span>
-                      <span className="mode-option-body">
-                        <strong>
-                          {t("permissions.turboTitle")}{" "}
-                          <span className="mode-option-tag">{t("permissions.turboFromSettings")}</span>
-                        </strong>
-                        <span>{t("permissions.turboDesc")}</span>
-                      </span>
-                      {executionMode === "turbo" && <span className="mode-option-check" aria-hidden="true">✓</span>}
-                    </button>
-                    <div className="mode-popover-foot">
-                      <span aria-hidden="true">ⓘ</span>
-                      <span>{t("permissions.safetyNote")}</span>
-                    </div>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  className={`mode-pill ${executionMode === "turbo" ? "is-turbo" : executionMode === "assisted" ? "is-assisted" : ""}`}
-                  data-testid="molchat-mode-trigger"
-                  aria-haspopup="menu"
-                  aria-expanded={modeMenuOpen}
-                  onClick={() => setModeMenuOpen((open) => !open)}
-                >
-                  <span aria-hidden="true">
-                    {executionMode === "turbo" ? "⚡" : executionMode === "assisted" ? "⚖️" : "🔒"}
-                  </span>
-                  <span>
-                    {executionMode === "turbo"
-                      ? t("permissions.turboTitle")
-                      : executionMode === "assisted"
-                        ? t("permissions.assistedTitle")
-                        : t("permissions.reviewTitle")}
-                  </span>
-                  <span className="mode-pill-caret" aria-hidden="true">⌄</span>
-                </button>
-              </div>
-            </div>
-          )}
         </form>
       </section>
     </div>

@@ -76,6 +76,8 @@ export interface WorkflowProposal {
   molecules: string[];
   /** The steps this plan has, in order, for the timeline. Older sidecars do not send it. */
   steps?: TimelineStep[];
+  /** Whether this iteration has a cutoff threshold in kcal/mol (false = evaluate all without cutoff). */
+  has_threshold?: boolean;
 }
 
 export type TimelineStep = "case" | "receptor" | "molecules" | "moldex" | "video" | "preparation" | "deliverable";
@@ -102,8 +104,16 @@ export interface ActionOutcome {
   message?: string;
   job_id?: string;
   batch_id?: string;
+  cohort_id?: string;
   filename?: string;
   download_available?: boolean;
+}
+
+export interface HostBatchPreparation {
+  id: string;
+  state: "running" | "done" | "cancelled";
+  spec?: { target_pdb_id: string; molecules: { name: string; smiles: string }[] };
+  outcome?: ActionOutcome | null;
 }
 
 export interface ActionResolution {
@@ -301,6 +311,10 @@ export const api = {
     postJson(t, `/v1/editor-requests/${encodeURIComponent(id)}/result`, result),
   confirmAction: (t: string, id: string) =>
     postJson(t, `/v1/actions/${encodeURIComponent(id)}/confirm`, {}) as Promise<ActionResolution>,
+  prepareHostAction: (t: string, id: string) =>
+    postJson(t, `/v1/actions/${encodeURIComponent(id)}/prepare-host`, {}) as Promise<HostBatchPreparation>,
+  completeHostAction: (t: string, id: string, result: import("./batchHost").BatchHostResult) =>
+    postJson(t, `/v1/actions/${encodeURIComponent(id)}/complete-host`, result) as Promise<ActionResolution>,
   cancelAction: (t: string, id: string) =>
     postJson(t, `/v1/actions/${encodeURIComponent(id)}/cancel`, {}) as Promise<ActionResolution>,
   actionFile: async (t: string, id: string): Promise<Blob> => {

@@ -236,6 +236,39 @@ describe("IterationCard", () => {
       "test-session", proposal.id, proposal.digest, expect.any(Function), expect.any(Function),
     ));
   });
+
+  it("shows honest no-threshold labels, inline failure reasons, and both PDF + Markdown notebook buttons with feedback", async () => {
+    m.file.mockResolvedValue(new Blob(["pdf"]));
+    Object.assign(URL, { createObjectURL: vi.fn(() => "blob:nb"), revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    render(
+      <IterationCard
+        proposal={{ ...proposal, has_threshold: false }}
+        token="test-session"
+        t={t}
+        onSessionInvalid={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByText("Aprobar y ejecutar"));
+    act(() => {
+      emit({ type: "workflow", event: "molecule", record: { index: 1, status: "evaluated", outcome: "qualifies", affinity_kcal: -9.676, physical_status: "passed" } });
+      emit({ type: "workflow", event: "molecule", record: { index: 2, status: "failed", outcome: null, reason: "preflight bloqueado: mezcla de fragmentos desconectados" } });
+      emit({ type: "workflow", event: "done", summary: {
+        state: "completed", counts: { evaluated: 1, failed: 1 },
+        selected: { name: "A", task_id: "t-1", vina_kcal_mol: -9.676, physical_status: "passed" },
+        saved: null, video: null, preparation: null,
+        files: { "cuaderno.pdf": 120, "cuaderno.md": 45 }, paths: {}, notes: [],
+      } });
+    });
+    expect(screen.getByText("evaluada (válida)")).toBeInTheDocument();
+    expect(screen.queryByText("cumple la regla")).not.toBeInTheDocument();
+    expect(screen.getByTestId("iteration-row-reason")).toHaveTextContent("preflight bloqueado: mezcla de fragmentos desconectados");
+    expect(screen.getByText(/Mejor energía Vina: A/)).toBeInTheDocument();
+    expect(screen.getByText("Descargar el cuaderno (PDF)")).toBeInTheDocument();
+    expect(screen.getByText("Descargar el cuaderno (Markdown)")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Descargar el cuaderno (PDF)"));
+    await waitFor(() => expect(screen.getByText(/Descargado \(ver en/)).toBeInTheDocument());
+  });
 });
 
 describe("validWorkflows", () => {
