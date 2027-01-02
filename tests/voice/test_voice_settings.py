@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import time
 
 import httpx
 import pytest
@@ -225,7 +226,7 @@ async def test_pruning_stale_voice_streams_cancels_the_underlying_handle(tmp_pat
     state, app = _app(tmp_path, streamer, None)
     state.settings.set("voice_enabled", True)
     headers = _headers(state, {"read", "transcribe"})
-    state.voice_streams["stale-1"] = ("operador", "es", None, 0.0)
+    state.voice_streams["stale-1"] = ("operador", "es", None, time.monotonic() - 300.0)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
         started = await client.post("/v1/transcribe/stream", headers=headers, json={"lang": "es"})
         assert started.status_code == 200
