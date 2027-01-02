@@ -372,6 +372,17 @@ export default function Chat({
         setStatus(null);
         setActivitySteps([]);
       };
+      const expiredRequests = new Set<string>();
+      const handleHostReportError = (requestId: string) => (err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) {
+          onSessionInvalid();
+          return;
+        }
+        // 404 means the sidecar already expired or closed this host request and reported the outcome in the turn.
+        if (err instanceof ApiError && err.status === 404) return;
+        if (expiredRequests.has(requestId)) return;
+        setError(t("error.generic"));
+      };
       aborter.current = openChatStream(
         token,
         { text: trimmed, lang, ...(targetConvId ? { conversation_id: targetConvId } : {}) },
@@ -426,23 +437,26 @@ export default function Chat({
             }
           } else if (kind === "host_action_expired") {
             const id = event["request_id"];
-            if (typeof id === "string" && window.parent !== window) {
-              window.parent.postMessage(
-                { type: "molchat-host-message", kind: "cancel_pending_action", request_id: id },
-                "*",
-              );
+            if (typeof id === "string") {
+              expiredRequests.add(id);
+              if (window.parent !== window) {
+                window.parent.postMessage(
+                  { type: "molchat-host-message", kind: "cancel_pending_action", request_id: id },
+                  "*",
+                );
+              }
             }
           } else if (kind === "case_create") {
             const id = event["request_id"];
             const name = event["name"];
-            if (typeof id === "string" && typeof name === "string") {
+            if (typeof id === "string" && typeof name === "string" && !expiredRequests.has(id)) {
               void createCaseInHost(id, name)
                 .then((result) => api.reportCaseResult(token, id, result))
-                .catch(() => setError(t("error.generic")));
+                .catch(handleHostReportError(id));
             }
           } else if (kind === "cases_list") {
             const id = event["request_id"];
-            if (typeof id === "string") {
+            if (typeof id === "string" && !expiredRequests.has(id)) {
               void listCasesInHost(id)
                 .then((items) =>
                   api.reportCasesResult(
@@ -451,40 +465,40 @@ export default function Chat({
                     items ? { status: "ok", cases: items } : { status: "unavailable", cases: [] },
                   ),
                 )
-                .catch(() => setError(t("error.generic")));
+                .catch(handleHostReportError(id));
             }
           } else if (kind === "case_smiles") {
             const id = event["request_id"],
               name = event["case_name"],
               smiles = event["smiles"];
-            if (typeof id === "string" && typeof name === "string" && typeof smiles === "string") {
+            if (typeof id === "string" && typeof name === "string" && typeof smiles === "string" && !expiredRequests.has(id)) {
               void loadSmilesInHost(id, name, smiles)
                 .then((result) => api.reportSmilesResult(token, id, result))
-                .catch(() => setError(t("error.generic")));
+                .catch(handleHostReportError(id));
             }
           } else if (kind === "case_receptor") {
             const id = event["request_id"],
               name = event["case_name"],
               pdbId = event["pdb_id"];
-            if (typeof id === "string" && typeof name === "string" && typeof pdbId === "string") {
+            if (typeof id === "string" && typeof name === "string" && typeof pdbId === "string" && !expiredRequests.has(id)) {
               void assignReceptorInHost(id, name, pdbId)
                 .then((result) => api.reportReceptorResult(token, id, result))
-                .catch(() => setError(t("error.generic")));
+                .catch(handleHostReportError(id));
             }
           } else if (kind === "case_evaluation") {
             const id = event["request_id"],
               name = event["case_name"];
-            if (typeof id === "string" && typeof name === "string") {
+            if (typeof id === "string" && typeof name === "string" && !expiredRequests.has(id)) {
               void evaluateCaseInHost(id, name)
                 .then((result) => api.reportEvaluationResult(token, id, result))
-                .catch(() => setError(t("error.generic")));
+                .catch(handleHostReportError(id));
             }
           } else if (kind === "editor_read") {
             const id = event["request_id"],
               name = event["case_name"],
               operation = event["operation"],
               revision = event["revision"];
-            if ([id, name, operation, revision].every((value) => typeof value === "string")) {
+            if ([id, name, operation, revision].every((value) => typeof value === "string") && !expiredRequests.has(id as string)) {
               void readEditorInHost(
                 id as string,
                 name as string,
@@ -492,7 +506,7 @@ export default function Chat({
                 revision as string,
               )
                 .then((result) => api.reportEditorResult(token, id as string, result))
-                .catch(() => setError(t("error.generic")));
+                .catch(handleHostReportError(id as string));
             }
           } else if (kind === "result") {
             const result = event["result"] as TurnResult;

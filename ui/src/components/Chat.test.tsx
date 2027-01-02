@@ -3,9 +3,10 @@ import type { ReactElement } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Chat from "./Chat";
+import { ApiError } from "../lib/api";
 import { strings } from "../lib/i18n";
 
-afterEach(() => { cleanup(); sessionStorage.clear(); });
+afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); });
 
 const { mockList, mockGet, mockStream, mockCreateCase, mockReportCase, mockLoadSmiles, mockReportSmiles, mockAssignReceptor, mockReportReceptor, mockEvaluate, mockReportEvaluation, mockReadEditor, mockReportEditor, mockStartVoice, mockStartLiveVoice, mockTranscribeVoice, mockStreamVoiceStart, mockStreamVoicePush, mockStreamVoiceFinish, mockSelectPubchem } = vi.hoisted(() => ({
   mockList: vi.fn(),
@@ -592,5 +593,42 @@ describe("Chat composer and following the conversation", () => {
     await waitFor(() => expect(onRequestVoiceEnabled).toHaveBeenCalledWith(true));
     await waitFor(() => expect(screen.queryByTestId("voice-permission-dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(mockStartVoice).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not flash a generic sidecar error banner when a late host report gets 404 after expiry", async () => {
+    mockList.mockResolvedValue([]);
+    mockCreateCase.mockResolvedValue({ status: "created" });
+    mockReportCase.mockRejectedValue(new ApiError(404, "solicitud no encontrada"));
+    mockStream.mockImplementation((_token: string, _body: unknown, onEvent: (e: Record<string, unknown>) => void) => {
+      queueMicrotask(() => {
+        onEvent({ type: "case_create", request_id: "late-id", name: "Aspirina" });
+        onEvent({ type: "host_action_expired", request_id: "late-id" });
+        onEvent({
+          type: "result",
+          result: { text: "No pude confirmar el resultado.", used_llm: true, latency_ms: 10, verified_values: [], evidence: [] },
+        });
+      });
+      return () => {};
+    });
+    renderChat();
+    fireEvent.change(screen.getByPlaceholderText(/pregunta/i), { target: { value: "crea caso" } });
+    fireEvent.click(screen.getByText("Enviar"));
+    await screen.findByText("No pude confirmar el resultado.");
+    await waitFor(() => expect(mockReportCase).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(strings("es")["error.generic"])).not.toBeInTheDocument();
+  });
+
+  it("still shows a sidecar error banner on unexpected 500 failure when reporting host result", async () => {
+    mockList.mockResolvedValue([]);
+    mockCreateCase.mockResolvedValue({ status: "created" });
+    mockReportCase.mockRejectedValue(new ApiError(500, "error interno"));
+    mockStream.mockImplementation((_token: string, _body: unknown, onEvent: (e: Record<string, unknown>) => void) => {
+      queueMicrotask(() => onEvent({ type: "case_create", request_id: "err-id", name: "Aspirina" }));
+      return () => {};
+    });
+    renderChat();
+    fireEvent.change(screen.getByPlaceholderText(/pregunta/i), { target: { value: "crea caso" } });
+    fireEvent.click(screen.getByText("Enviar"));
+    expect(await screen.findByText(strings("es")["error.generic"])).toBeInTheDocument();
   });
 });

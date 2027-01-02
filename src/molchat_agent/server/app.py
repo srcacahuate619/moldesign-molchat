@@ -71,7 +71,7 @@ from ..voice.stt import AUDIO_LIMIT, LANGS, STTError
 from ..voice.tinyasr import TinyASRSTT
 from ..voice.tinyasr_native import TinyASRNativeSTT
 from .auth import AuthError, Session, parse_bearer, verify
-from .events import SSE_HEADERS, encode_event
+from .events import SSE_HEADERS, encode_event, with_sse_flush
 from .executions import TERMINAL as EXEC_TERMINAL
 from .state import AccountMismatch, ServerState
 
@@ -382,7 +382,7 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
             except Exception:  # noqa: BLE001 - stream must end cleanly, never leak
                 yield encode_event({"type": "error", "error": "error interno del turno"})
 
-        return StreamingResponse(stream(), media_type="text/event-stream",
+        return StreamingResponse(with_sse_flush(stream()), media_type="text/event-stream",
                                  headers=dict(SSE_HEADERS))
 
     async def case_result(request: Request) -> JSONResponse:
@@ -718,7 +718,7 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
                 if not task.done():
                     task.cancel()  # the window that carries out the host's actions went away: stop honestly
 
-        return StreamingResponse(stream(), media_type="text/event-stream", headers=dict(SSE_HEADERS))
+        return StreamingResponse(with_sse_flush(stream()), media_type="text/event-stream", headers=dict(SSE_HEADERS))
 
     async def workflow_get(request: Request) -> JSONResponse:
         session = await need_chat(request)
@@ -981,7 +981,7 @@ def create_app(state: ServerState, *, allowed_hosts: tuple[str, ...] | None = No
                     return
                 await asyncio.sleep(EXEC_SNAPSHOT_S)
 
-        return StreamingResponse(stream(), media_type="text/event-stream",
+        return StreamingResponse(with_sse_flush(stream()), media_type="text/event-stream",
                                  headers=dict(SSE_HEADERS))
 
     async def cancel_execution(request: Request) -> JSONResponse:
@@ -1700,15 +1700,21 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             step_started[call_id] = time.monotonic()
             trace.append({"id": call_id, "tool": value, "status": "running"})
             events.put_nowait({"type": "activity", "phase": "tool_start", "id": call_id, "tool": value})
-        elif phase == "arguments" and args:
+        elif phase == "arguments":
+            if not args:
+                return
+            changed = False
             for step in reversed(trace):
                 if step["id"] == call_id:
                     detail = _format_step_detail(str(step.get("tool") or ""), args)
                     if detail:
                         step["detail"] = detail
                         events.put_nowait({"type": "activity", "phase": "tool_args", "id": call_id, "detail": detail})
+                        changed = True
                     break
-        else:
+            if not changed:
+                return
+        elif phase == "end":
             t0 = step_started.pop(call_id, None)
             duration_ms = int((time.monotonic() - t0) * 1000) if t0 is not None else None
             for step in reversed(trace):
@@ -1724,6 +1730,8 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
                         **({"duration_ms": duration_ms} if duration_ms is not None else {}),
                     })
                     break
+        else:
+            return
         save_trace("running")
 
     async def request_smiles(case_name: str, smiles: str) -> dict[str, Any]:
@@ -1756,6 +1764,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             try:
                 return await asyncio.wait_for(future, timeout=35)
             except asyncio.TimeoutError:
+                await events.put({"type": "host_action_expired", "request_id": request_id})
                 return {"status": "unknown"}
         finally:
             state.editor_requests.pop(request_id, None)
@@ -1844,6 +1853,7 @@ async def _harness_turn(state: ServerState, registro: Any, provider: Any, owner:
             try:
                 return await asyncio.wait_for(future, timeout=10)
             except asyncio.TimeoutError:
+                await events.put({"type": "host_action_expired", "request_id": request_id})
                 return {"status": "unavailable"}
         finally:
             state.cases_requests.pop(request_id, None)

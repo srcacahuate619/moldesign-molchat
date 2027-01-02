@@ -177,8 +177,25 @@ export default function IterationCard({
   const relay = useCallback((event: Record<string, unknown>) => {
     const id = event["request_id"];
     if (typeof id !== "string") return;
+    if (event["type"] === "host_action_expired") {
+      if (window.parent !== window) {
+        window.parent.postMessage(
+          { type: "molchat-host-message", kind: "cancel_pending_action", request_id: id },
+          "*",
+        );
+      }
+      return;
+    }
     const name = event["case_name"];
-    const report = (promise: Promise<unknown>) => void promise.catch(() => setProblem(t("iteration.unreachable")));
+    const report = (promise: Promise<unknown>) =>
+      void promise.catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) {
+          onSessionInvalid();
+          return;
+        }
+        if (err instanceof ApiError && err.status === 404) return;
+        setProblem(t("iteration.unreachable"));
+      });
     if (event["type"] === "case_create" && typeof event["name"] === "string") {
       report(createCaseInHost(id, event["name"]).then((r) => api.reportCaseResult(token, id, r)));
     } else if (event["type"] === "case_smiles" && typeof name === "string" && typeof event["smiles"] === "string") {
@@ -196,7 +213,7 @@ export default function IterationCard({
     } else if (event["type"] === "case_preparation" && typeof name === "string" && typeof event["task_id"] === "string") {
       report(auditPreparationInHost(id, name, event["task_id"]).then((r) => api.reportPreparationResult(token, id, r)));
     }
-  }, [token, t]);
+  }, [onSessionInvalid, token, t]);
 
   const onEvent = useCallback((event: Record<string, unknown>) => {
     if (event["type"] !== "workflow") { relay(event); return; }

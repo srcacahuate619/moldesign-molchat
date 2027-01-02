@@ -143,6 +143,7 @@ class HostRelay:
             try:
                 return await asyncio.wait_for(future, timeout=timeout)
             except asyncio.TimeoutError:
+                await self.queue.put({"type": "host_action_expired", "request_id": request_id})
                 return {"status": "unknown"}
         finally:
             registry.pop(request_id, None)
