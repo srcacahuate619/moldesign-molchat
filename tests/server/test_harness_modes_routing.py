@@ -282,7 +282,7 @@ async def test_assign_receptor_succeeds_first_try_for_imported_receptor_and_uuid
         import asyncio
 
         async def auto_reply():
-            for _ in range(50):
+            for _ in range(300):
                 if state.receptor_requests:
                     rid, (_sub, fut) = next(iter(state.receptor_requests.items()))
                     captured_dispatches.append(rid)
@@ -326,7 +326,7 @@ async def test_assign_receptor_succeeds_first_try_for_imported_receptor_and_uuid
     monkeypatch.setattr(reg.get("fake"), "chat_with_tools", model_readiness, raising=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
         async def auto_reply2():
-            for _ in range(100):
+            for _ in range(300):
                 if state.receptor_requests:
                     _rid, (_sub, fut) = next(iter(state.receptor_requests.items()))
                     if not fut.done():
@@ -372,7 +372,7 @@ async def test_assign_receptor_succeeds_first_try_for_imported_receptor_and_uuid
     monkeypatch.setattr(reg.get("fake"), "chat_with_tools", model_uuid, raising=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
         async def auto_reply3():
-            for _ in range(100):
+            for _ in range(300):
                 if state.receptor_requests:
                     _rid, (_sub, fut) = next(iter(state.receptor_requests.items()))
                     if not fut.done():

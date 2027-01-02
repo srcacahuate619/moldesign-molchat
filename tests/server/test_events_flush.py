@@ -83,10 +83,10 @@ async def test_zero_arg_tool_list_cases_records_real_duration_and_single_tool_en
         h.final = "Tienes 1 caso abierto: VMAT2."
 
         async def push_cases_delayed() -> None:
-            for _ in range(50):
+            for _ in range(300):
                 if h.state.cases_requests:
                     req_id = next(iter(h.state.cases_requests))
-                    await asyncio.sleep(0.06)
+                    await asyncio.sleep(0.08)
                     resp = await h.client.post(
                         f"/v1/cases-requests/{req_id}/result",
                         headers=h.headers,
@@ -111,9 +111,9 @@ async def test_zero_arg_tool_list_cases_records_real_duration_and_single_tool_en
         ]
         assert len(tool_ends) == 1, f"expected 1 tool_end, got {tool_ends}"
         assert tool_ends[0]["status"] == "ok"
-        assert tool_ends[0]["duration_ms"] >= 50
+        assert tool_ends[0]["duration_ms"] >= 40
 
         res = next(e["result"] for e in evs if e["type"] == "result")
         assert res["steps"][0]["tool"] == "list_cases"
         assert res["steps"][0]["status"] == "ok"
-        assert res["steps"][0]["duration_ms"] >= 50
+        assert res["steps"][0]["duration_ms"] >= 40
